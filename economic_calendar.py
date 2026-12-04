@@ -73,7 +73,7 @@ def parse_ics(text, default_tz=DEFAULT_BLS_TZ):
             if current:
                 summary = current.get("SUMMARY", "").strip()
                 raw_start = current.get("DTSTART", ("", {}))
-                raw_uid = current.get("UID", ("", {}))[0]
+                raw_uid = current.get("UID", "")
                 if summary and raw_start[0]:
                     start, tz_name = _parse_start(raw_start[0], raw_start[1], default_tz)
                     lower_summary = summary.casefold()
