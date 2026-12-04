@@ -13,6 +13,12 @@ DEFAULT = {
     "host": "127.0.0.1", "port": 8765, "refresh_minutes": 30,
     "auto_collect": True, "auto_publish": False, "max_articles_per_category": 15,
     "request_timeout_seconds": 20, "market_data_refresh_hours": 12, "auto_refresh_public_data": True,
+    "auto_crypto_refresh": True, "crypto_refresh_minutes": 15,
+    "publisher": {
+        "enabled": False, "dry_run": True, "market_brief_interval_hours": 12,
+        "auto_publish_market_briefs": False, "auto_publish_major_news": False,
+        "major_news_requires_review": True, "platforms": ["instagram", "youtube"]
+    },
     "categories": {
         "Global Finance": '"finance" OR "financial markets" OR economy',
         "Crypto": "cryptocurrency OR bitcoin OR ethereum",
