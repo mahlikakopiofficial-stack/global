@@ -94,31 +94,53 @@ def collect_gdelt(db):
             time.sleep(.5)
         except Exception as e: errors.append(category+": "+str(e)[:180])
     return added,errors
+def parse_rss(xml_text, feed):
+    """Parse RSS 2.0, RSS 1.0/RDF and Atom entries into normalized article records."""
+    root=ET.fromstring(xml_text)
+    entries=[node for node in root.iter() if node.tag.split("}")[-1] in ("item","entry")]
+    parsed=[]
+    for item in entries[:50]:
+        children=list(item)
+        def child_text(names):
+            for node in children:
+                if node.tag.split("}")[-1] in names and node.text and node.text.strip():
+                    return node.text.strip()
+            return ""
+        title=child_text({"title"})
+        url=child_text({"link"})
+        link_candidates=[]
+        for node in children:
+            if node.tag.split("}")[-1]=="link":
+                href=node.attrib.get("href","").strip()
+                if href:
+                    rel=node.attrib.get("rel","alternate").lower()
+                    link_candidates.append((0 if rel in ("alternate","") else 1,href))
+        if not url and link_candidates:
+            url=sorted(link_candidates)[0][1]
+        if not url:
+            url=(item.attrib.get("about") or "").strip()
+        url=urllib.parse.urljoin(feed["url"],url)
+        if not title or not safe_http_url(url):
+            continue
+        published=child_text({"pubDate","published","updated","date"})
+        summary=child_text({"description","summary","content"})
+        parsed.append({
+            "url":url,"title":title,"source":feed.get("name","RSS"),
+            "published":published,"category":feed.get("category","Global Finance"),
+            "summary":summary
+        })
+    return parsed
+
 def collect_rss(db):
     added=0; errors=[]
     for feed in C.get("rss_feeds",[]):
         try:
-            root=ET.fromstring(http_get(feed["url"],"application/rss+xml, application/atom+xml, application/xml"))
-            entries=root.findall(".//item")
-            if not entries:
-                entries=[e for e in root.iter() if e.tag.endswith("entry")]
-            for item in entries[:30]:
-                def child_text(names):
-                    for node in list(item):
-                        if node.tag.split("}")[-1] in names:
-                            if node.text: return node.text.strip()
-                            href=node.attrib.get("href")
-                            if href: return href
-                    return ""
-                title=child_text({"title"})
-                url=child_text({"link"})
-                if not url:
-                    for node in list(item):
-                        if node.tag.split("}")[-1]=="link" and node.attrib.get("href"): url=node.attrib["href"]; break
-                published=child_text({"pubDate","published","updated","date"})
-                summary=child_text({"description","summary","content"})
-                added += save_article(db,url,title,feed.get("name","RSS"),published,feed.get("category","Global Finance"),summary)
-        except Exception as e: errors.append(str(feed.get("name","RSS"))+": "+str(e)[:180])
+            xml_text=http_get(feed["url"],"application/rss+xml, application/atom+xml, application/xml")
+            for item in parse_rss(xml_text,feed):
+                added += save_article(db,item["url"],item["title"],item["source"],
+                                      item["published"],item["category"],item["summary"])
+        except Exception as e:
+            errors.append(str(feed.get("name","RSS"))+": "+str(e)[:180])
     return added,errors
 def collect():
     db=db_connect()
