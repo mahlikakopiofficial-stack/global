@@ -163,19 +163,19 @@ def make_draft(article, format_type="news_brief"):
         "Key context: [One useful, neutral point.]\n"
         "Read more: [Keep the original source link.]\n\n",
       "youtube_short": common +
-        "Target duration: 30–60 seconds\\n\\n"
-        "0–5 sec — Opening:\\n[Introduce the verified development clearly; avoid sensationalism.]\\n\\n"
-        "5–20 sec — What happened:\\n[State the key facts, date and source.]\\n\\n"
-        "20–45 sec — Why it matters:\\n[Explain one important point in plain language.]\\n\\n"
-        "45–60 sec — Closing:\\n[Summarise the context and say: Understand the World. Follow the Markets.]\\n\\n",
+        "Target duration: 30–60 seconds\n\n"
+        "0–5 sec — Opening:\n[Introduce the verified development clearly; avoid sensationalism.]\n\n"
+        "5–20 sec — What happened:\n[State the key facts, date and source.]\n\n"
+        "20–45 sec — Why it matters:\n[Explain one important point in plain language.]\n\n"
+        "45–60 sec — Closing:\n[Summarise the context and say: Understand the World. Follow the Markets.]\n\n",
       "youtube_briefing": common +
-        "Target duration: 2–4 minutes\\n\\n"
-        "Opening:\\n[Set the topic and date.]\\n\\n"
-        "Verified developments:\\n[Explain the central facts with source attribution.]\\n\\n"
-        "Background and context:\\n[Explain what viewers need to know.]\\n\\n"
-        "Why it matters:\\n[Explain broad implications without predicting markets.]\\n\\n"
-        "Uncertainties and caveats:\\n[State what is unknown or data limitations.]\\n\\n"
-        "Closing:\\nUnderstand the World. Follow the Markets.\\n\\n",
+        "Target duration: 2–4 minutes\n\n"
+        "Opening:\n[Set the topic and date.]\n\n"
+        "Verified developments:\n[Explain the central facts with source attribution.]\n\n"
+        "Background and context:\n[Explain what viewers need to know.]\n\n"
+        "Why it matters:\n[Explain broad implications without predicting markets.]\n\n"
+        "Uncertainties and caveats:\n[State what is unknown or data limitations.]\n\n"
+        "Closing:\nUnderstand the World. Follow the Markets.\n\n",
       "youtube_script": common +
         "Opening:\n[Introduce the development without sensationalism.]\n\n"
         "What happened:\n[Explain the verified facts and date.]\n\n"
