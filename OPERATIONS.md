@@ -5,10 +5,13 @@
 1. Use a supported Windows computer with Python 3.10+ installed.
 2. Download or clone only this repository.
 3. Run SETUP_MAHLIKA.bat, then START_MAHLIKA.bat.
-4. Open http://127.0.0.1:8765 on the same computer.
-5. Review source discoveries; open original publisher links.
-6. Draft, verify, edit, and move copy through draft → review → approved/rejected.
-7. “Approved” is an internal editorial state only. It does not publish anything.
+4. Open http://127.0.0.1:8765 on the same computer. The dashboard reloads every 60 seconds.
+5. Keep the app running: the first news collection starts on launch, then repeats every 30 minutes. Public reference data refreshes on its configured schedule. No manual Collect action is normally required.
+6. Review source discoveries; open original publisher links.
+7. Draft, verify, edit, and move copy through draft → review → approved/rejected.
+8. “Approved” is an internal editorial state only. It does not publish anything.
+
+The market line charts use daily dated reference snapshots. They are not live or intraday price charts. History accumulates over time as the public reference provider supplies new dates.
 
 The computer and app must remain running for local scheduled collection. Sleep or closing the app pauses collection.
 
@@ -25,7 +28,7 @@ The computer and app must remain running for local scheduled collection. Sleep o
 
 - Port in use: close the other local app using port 8765 or change the configured port.
 - Python not found: install Python 3.10+ and enable PATH, then reopen the terminal.
-- No stories: press Collect latest news now; inspect source errors/log output; providers may be temporarily unavailable.
+- No stories: leave MAHLIKA open for its first collection, then inspect the command-window log or the expandable source-health/system-activity panels. Providers may be temporarily unavailable. A manual Collect action is available under Manual controls.
 - Duplicate stories: URL deduplication is expected; syndicated stories with different URLs may still appear more than once.
 - RSS source health: open the dashboard's RSS source health panel after a collection run. OK means the latest poll succeeded; ERROR shows the latest failed poll while preserving the last successful timestamp; STALE means a formerly healthy feed has not been checked for three collection intervals (minimum one hour). Some official publishers may rate-limit or temporarily block automated requests; use the publisher link and do not infer feed health from the configured URL alone.
 - Browser cannot connect: confirm the terminal says MAHLIKA is running and use the same computer.
