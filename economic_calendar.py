@@ -1,5 +1,6 @@
 """Official economic release calendar adapters for MAHLIKA."""
 import urllib.request
+import urllib.parse
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -67,8 +68,10 @@ def _parse_start(value, params, default_tz=DEFAULT_BLS_TZ):
     else:
         parsed = datetime.strptime(value, "%Y%m%dT%H%M%S")
         tz_name = params.get("TZID", default_tz)
+    if tz_name in ("UTC", "Etc/UTC", "GMT"):
+        return parsed.replace(tzinfo=timezone.utc), "UTC"
     if tz_name in ("America/New_York", "US/Eastern"):
-        return parsed.replace(tzinfo=_eastern_timezone(parsed)), tz_name
+        return parsed.replace(tzinfo=_eastern_timezone(parsed)), "America/New_York"
     try:
         zone = ZoneInfo(tz_name)
     except ZoneInfoNotFoundError as exc:
@@ -91,7 +94,11 @@ def parse_ics(text, default_tz=DEFAULT_BLS_TZ):
                 raw_start = current.get("DTSTART", ("", {}))
                 raw_uid = current.get("UID", "")
                 if summary and raw_start[0]:
-                    start, tz_name = _parse_start(raw_start[0], raw_start[1], default_tz)
+                    try:
+                        start, tz_name = _parse_start(raw_start[0], raw_start[1], default_tz)
+                    except (TypeError, ValueError):
+                        current = None
+                        continue
                     lower_summary = summary.casefold()
                     if "holiday" in lower_summary:
                         classification = "Holiday"
@@ -109,6 +116,7 @@ def parse_ics(text, default_tz=DEFAULT_BLS_TZ):
                         "classification": classification,
                         "status": current.get("STATUS", "CONFIRMED").upper(),
                         "description": current.get("DESCRIPTION", "")[:2000],
+                        "event_url": current.get("URL", "") if current.get("URL", "").startswith(("https://", "http://")) else BLS_SCHEDULE_URL,
                         "source": "US Bureau of Labor Statistics",
                         "source_url": BLS_SCHEDULE_URL,
                     })
@@ -119,7 +127,7 @@ def parse_ics(text, default_tz=DEFAULT_BLS_TZ):
         key, params, value = _parse_property(line)
         if key == "DTSTART":
             current[key] = (value, params)
-        elif key in ("SUMMARY", "DESCRIPTION", "UID", "STATUS"):
+        elif key in ("SUMMARY", "DESCRIPTION", "UID", "STATUS", "URL"):
             current[key] = value
     return events
 
