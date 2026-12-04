@@ -46,6 +46,39 @@ class AssetReferenceTests(unittest.TestCase):
                 market_data.fetch_asset_reference_rates()
 
 
+class BinanceTickerParserTests(unittest.TestCase):
+    def test_parses_configured_public_spot_tickers(self):
+        payload = [{
+            "symbol": "BTCUSDT", "lastPrice": "91000.5",
+            "priceChangePercent": "2.25", "highPrice": "92000",
+            "lowPrice": "89500", "volume": "1234.5", "quoteVolume": "110000000",
+            "closeTime": 1796385600000,
+        }, {
+            "symbol": "UNSUPPORTEDUSDT", "lastPrice": "1",
+            "priceChangePercent": "0", "highPrice": "1", "lowPrice": "1",
+            "volume": "1", "quoteVolume": "1", "closeTime": 1796385600000,
+        }]
+        records = market_data.parse_binance_24h_tickers(payload)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["symbol"], "BTCUSDT")
+        self.assertEqual(records[0]["base"], "BTC")
+        self.assertEqual(records[0]["quote"], "USDT")
+        self.assertEqual(records[0]["last_price"], 91000.5)
+        self.assertEqual(records[0]["price_change_percent_24h"], 2.25)
+        self.assertEqual(records[0]["provider"], "Binance Spot public market data")
+        self.assertEqual(records[0]["data_type"], "exchange_spot_24h")
+
+    def test_rejects_invalid_ticker_values_and_unexpected_response(self):
+        with self.assertRaises(ValueError):
+            market_data.parse_binance_24h_tickers({"symbol": "BTCUSDT"})
+        result = market_data.parse_binance_24h_tickers([{
+            "symbol": "BTCUSDT", "lastPrice": "nan", "priceChangePercent": "1",
+            "highPrice": "2", "lowPrice": "1", "volume": "1", "quoteVolume": "1",
+            "closeTime": 1796385600000,
+        }])
+        self.assertEqual(result, [])
+
+
 class BLSParserTests(unittest.TestCase):
     def test_selects_latest_month_not_annual_average(self):
         payload = {
