@@ -47,6 +47,14 @@ class RSSParserTests(unittest.TestCase):
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["url"], "https://publisher.example/release/9")
 
+    def test_rejects_doctype_and_entity_declarations(self):
+        xml = """<?xml version="1.0"?>
+        <!DOCTYPE rss [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
+        <rss><channel><item><title>&xxe;</title><link>https://publisher.example/story</link></item></channel></rss>"""
+        feed = {"url": "https://publisher.example/rss.xml"}
+        with self.assertRaises(ValueError):
+            app.parse_rss(xml, feed)
+
     def test_rejects_unsafe_or_missing_links(self):
         xml = """<rss><channel>
           <item><title>Unsafe</title><link>javascript:alert(1)</link></item>
