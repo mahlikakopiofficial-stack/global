@@ -17,6 +17,7 @@ This repository is the working source for the free-first MAHLIKA local editorial
 - URL deduplication and local SQLite storage.
 - Automatic news collection every 30 minutes while the app is running.
 - Dated USD-base FX reference rates from Frankfurter v2 (not live broker quotes).
+- A separate Frankfurter reference panel for gold, silver and selected digital assets, with date, unit and provider coverage labels (not live exchange quotes).
 - Selected US CPI and unemployment observations from the public BLS API.
 - Upcoming US BLS economic release events from its official iCalendar feed.
 - Editable editorial drafts with source attribution and an educational disclaimer.
@@ -44,7 +45,7 @@ Publishing is intentionally disabled. A social integration needs the user's acco
 4. Double-click `START_MAHLIKA.bat`.
 5. Open http://127.0.0.1:8765 in the same computer's browser.
 6. Select **Collect latest news now** or let the scheduled collector run.
-7. Select **Refresh public data** to load reference FX rates, selected US macro indicators and the US BLS release calendar. Public data refreshes automatically on its configured cadence while the app is running.
+7. Select **Refresh public data** to load currency references, supported metal/digital-asset references, selected US macro indicators and the US BLS release calendar. Public data refreshes automatically on its configured cadence while the app is running.
 
 The computer must remain on and the application must remain open for local scheduled collection. Closing the terminal stops it.
 
