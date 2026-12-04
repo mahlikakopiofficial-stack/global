@@ -96,7 +96,11 @@ def parse_bls(payload: Any) -> list[dict]:
             year = int(row.get("year", 0))
             period = str(row.get("period", ""))
             digits = "".join(ch for ch in period if ch.isdigit())
-            return year, int(digits or 0)
+            number = int(digits or 0)
+            # Configured BLS series are monthly; exclude annual-average M13 rows.
+            if not period.startswith("M") or not 1 <= number <= 12:
+                return year, -1
+            return year, number
         latest = max(observations, key=period_key)
         try:
             value = float(latest.get("value"))
