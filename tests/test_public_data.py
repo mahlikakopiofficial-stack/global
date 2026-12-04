@@ -221,6 +221,24 @@ class PublicDataIntegrationTests(unittest.TestCase):
         self.assertEqual(statuses["market_brief"], "awaiting_media_and_account_setup")
         self.assertEqual(statuses["major_news"], "needs_editor_review")
 
+    def test_publisher_does_not_queue_stale_market_prices(self):
+        db = app.db_connect()
+        db.execute("""INSERT INTO crypto_market(symbol,base,quote,last_price,price_change_percent_24h,
+                      high_price_24h,low_price_24h,base_volume_24h,quote_volume_24h,observed_at,
+                      provider,source_url,fetched_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   ("BTCUSDT","BTC","USDT",91000.0,2.1,92000.0,89000.0,1200.0,109200000.0,
+                    "2026-12-01T09:00:00+00:00","Binance Spot public market data",
+                    "https://data-api.binance.vision/api/v3/ticker/24hr","2026-12-01T09:00:00+00:00"))
+        db.execute("""INSERT INTO fx_rates(base,quote,rate,rate_date,provider,source_url,data_type,fetched_at)
+                      VALUES(?,?,?,?,?,?,?,?)""",
+                   ("USD","KWD",0.306,"2026-11-20","Test FX","https://example.com/fx",
+                    "reference","2026-11-20T09:00:00+00:00"))
+        db.commit()
+        db.close()
+        result = app.prepare_publishing_queue()
+        self.assertEqual(result["market_brief"], 0)
+        self.assertEqual(app.rows("SELECT id FROM publishing_queue"), [])
+
     def test_dashboard_shows_crypto_and_social_queue_panels(self):
         page = app.page()
         self.assertIn("Crypto spot snapshot", page)
