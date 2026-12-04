@@ -182,17 +182,21 @@ def _table_is_due(table, refresh_hours):
         return True
 
 def refresh_public_data(force=False):
-    """Refresh free reference FX and selected official US macro series independently."""
-    result={"fx":0,"macro":0,"skipped":[],"errors":[]}
+    """Refresh free reference FX, selected official US macro series and the BLS calendar."""
+    result={"fx":0,"macro":0,"calendar":0,"skipped":[],"errors":[]}
     refresh_hours=int(C.get("market_data_refresh_hours",12))
     jobs=[
       ("fx","fx_rates",market_data.fetch_fx_rates,refresh_hours),
-      ("macro","macro_indicators",market_data.fetch_bls_indicators,max(24,refresh_hours)),
+      ("macro","macro_indicators",market_data.fetch_bls_indicators,24),
       ("calendar","calendar_events",economic_calendar.fetch_bls_calendar,refresh_hours)
     ]
     for name,table,fetcher,hours in jobs:
+        # BLS v1 has a small daily request allowance; even manual refresh cannot bypass its 24h cache.
+        if name=="macro" and not _table_is_due(table,24):
+            result["skipped"].append(name); continue
         if not force and not _table_is_due(table,hours):
             result["skipped"].append(name); continue
+        db=None
         try:
             records=fetcher()
             stamp=market_data.fetched_at()
@@ -230,12 +234,18 @@ def refresh_public_data(force=False):
                        item["source"],item["source_url"],stamp))
                 cutoff=(datetime.now(timezone.utc)-timedelta(days=365)).isoformat()
                 db.execute("DELETE FROM calendar_events WHERE start_utc < ?",(cutoff,))
-            db.commit(); db.close(); result[name]=len(records)
+            db.commit()
+            result[name]=len(records)
         except Exception as e:
+            if db:
+                db.rollback()
             result["errors"].append(name+": "+str(e)[:200])
             event("ERROR",name+" data refresh failed: "+str(e)[:300])
-    if result["fx"] or result["macro"] or result.get("calendar"):
-        event("INFO",f"Public data refresh: {result['fx']} FX rates, {result['macro']} macro observations and {result.get('calendar',0)} calendar events updated.")
+        finally:
+            if db:
+                db.close()
+    if result["fx"] or result["macro"] or result["calendar"]:
+        event("INFO",f"Public data refresh: {result['fx']} FX rates, {result['macro']} macro observations and {result['calendar']} calendar events updated.")
     return result
 
 def rows(query,args=()):
