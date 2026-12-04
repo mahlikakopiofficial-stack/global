@@ -123,32 +123,32 @@ def collect():
     finally: db.close()
 def make_draft(article, format_type="news_brief"):
     title=article["title"]; source=article["source"]; url=article["url"]; category=article["category"]
-    common=(f"MAHLIKA | {category.upper()}\\n\\n{title}\\n\\n")
+    common=(f"MAHLIKA | {category.upper()}\n\n{title}\n\n")
     templates={
       "news_brief": common +
-        "What happened:\\n[Summarise only after reading and verifying the original source.]\\n\\n"
-        "Why it matters:\\n[Explain the context neutrally. Separate facts from analysis.]\\n\\n"
-        "What remains unclear:\\n[Note missing context or uncertainty.]\\n\\n",
+        "What happened:\n[Summarise only after reading and verifying the original source.]\n\n"
+        "Why it matters:\n[Explain the context neutrally. Separate facts from analysis.]\n\n"
+        "What remains unclear:\n[Note missing context or uncertainty.]\n\n",
       "social_caption": common +
-        "[Write a concise, factual summary in original wording after checking the linked report.]\\n\\n"
-        "Key context: [One useful, neutral point.]\\n"
-        "Read more: [Keep the original source link.]\\n\\n",
+        "[Write a concise, factual summary in original wording after checking the linked report.]\n\n"
+        "Key context: [One useful, neutral point.]\n"
+        "Read more: [Keep the original source link.]\n\n",
       "youtube_script": common +
-        "Opening:\\n[Introduce the development without sensationalism.]\\n\\n"
-        "What happened:\\n[Explain the verified facts and date.]\\n\\n"
-        "Why it matters:\\n[Explain the wider context in plain language.]\\n\\n"
-        "Important caveat:\\n[State what is uncertain or not yet known.]\\n\\n"
-        "Closing:\\nUnderstand the World. Follow the Markets.\\n\\n",
+        "Opening:\n[Introduce the development without sensationalism.]\n\n"
+        "What happened:\n[Explain the verified facts and date.]\n\n"
+        "Why it matters:\n[Explain the wider context in plain language.]\n\n"
+        "Important caveat:\n[State what is uncertain or not yet known.]\n\n"
+        "Closing:\nUnderstand the World. Follow the Markets.\n\n",
       "explainer": common +
-        "The key question:\\n[State the question viewers need answered.]\\n\\n"
-        "Background:\\n[Add independently verified context.]\\n\\n"
-        "What this could mean:\\n[Explain possible broad implications without predicting outcomes.]\\n\\n"
-        "What we do not know:\\n[Explain the limits of available information.]\\n\\n"
+        "The key question:\n[State the question viewers need answered.]\n\n"
+        "Background:\n[Add independently verified context.]\n\n"
+        "What this could mean:\n[Explain possible broad implications without predicting outcomes.]\n\n"
+        "What we do not know:\n[Explain the limits of available information.]\n\n"
     }
     if format_type not in templates: raise ValueError("Unknown editorial format.")
     return (templates[format_type] +
-      f"Source: {source}\\nOriginal report: {url}\\n\\n"
-      "MAHLIKA — Understand the World. Follow the Markets.\\n"
+      f"Source: {source}\nOriginal report: {url}\n\n"
+      "MAHLIKA — Understand the World. Follow the Markets.\n"
       "For information and education only. Not investment advice.")
 def create_draft(article_id, format_type="news_brief"):
     db=db_connect(); a=db.execute("SELECT * FROM articles WHERE id=?",(article_id,)).fetchone()
