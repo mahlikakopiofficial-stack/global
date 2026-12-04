@@ -1,0 +1,87 @@
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import app
+
+
+class PublicDataIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.old_db = app.DB
+        app.DB = os.path.join(self.temp.name, "test_mahlika.db")
+        app.db_connect().close()
+
+    def tearDown(self):
+        app.DB = self.old_db
+        self.temp.cleanup()
+
+    def fake_fx(self):
+        return [{
+            "base": "USD", "quote": "KWD", "rate": 0.306,
+            "rate_date": "2026-12-03", "provider": "Test FX",
+            "source_url": "https://example.com/fx", "data_type": "reference",
+        }]
+
+    def fake_macro(self):
+        return [{
+            "series_id": "LNS14000000", "label": "US unemployment rate",
+            "unit": "percent", "value": 4.1, "period": "2026 November",
+            "observation_year": 2026, "observation_period": "M11",
+            "footnote": "", "provider": "Test BLS",
+            "source_url": "https://example.com/bls",
+            "data_type": "official_historical_macro",
+        }]
+
+    def fake_calendar(self):
+        return [{
+            "uid": "test-event-1", "summary": "Test release",
+            "start_utc": "2099-01-01T13:30:00+00:00",
+            "start_local": "2099-01-01T08:30:00-05:00",
+            "timezone": "America/New_York", "country": "United States",
+            "classification": "PFEI", "status": "CONFIRMED",
+            "description": "", "source": "Test BLS",
+            "source_url": "https://example.com/calendar",
+        }]
+
+    def test_refresh_persists_all_public_data_categories(self):
+        with patch.object(app.market_data, "fetch_fx_rates", side_effect=self.fake_fx), \
+             patch.object(app.market_data, "fetch_bls_indicators", side_effect=self.fake_macro), \
+             patch.object(app.economic_calendar, "fetch_bls_calendar", side_effect=self.fake_calendar):
+            result = app.refresh_public_data(force=True)
+
+        self.assertEqual(result["fx"], 1)
+        self.assertEqual(result["macro"], 1)
+        self.assertEqual(result["calendar"], 1)
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(app.rows("SELECT quote FROM fx_rates")[0]["quote"], "KWD")
+        self.assertEqual(app.rows("SELECT value FROM macro_indicators")[0]["value"], 4.1)
+        self.assertEqual(app.rows("SELECT status FROM calendar_events")[0]["status"], "CONFIRMED")
+
+    def test_force_refresh_does_not_bypass_bls_daily_cooldown(self):
+        with patch.object(app.market_data, "fetch_fx_rates", side_effect=self.fake_fx) as fx, \
+             patch.object(app.market_data, "fetch_bls_indicators", side_effect=self.fake_macro) as macro, \
+             patch.object(app.economic_calendar, "fetch_bls_calendar", side_effect=self.fake_calendar) as calendar:
+            app.refresh_public_data(force=True)
+            second = app.refresh_public_data(force=True)
+
+        self.assertEqual(macro.call_count, 1)
+        self.assertEqual(fx.call_count, 2)
+        self.assertEqual(calendar.call_count, 2)
+        self.assertIn("macro", second["skipped"])
+
+    def test_dashboard_labels_reference_data_and_us_calendar(self):
+        with patch.object(app.market_data, "fetch_fx_rates", side_effect=self.fake_fx), \
+             patch.object(app.market_data, "fetch_bls_indicators", side_effect=self.fake_macro), \
+             patch.object(app.economic_calendar, "fetch_bls_calendar", side_effect=self.fake_calendar):
+            app.refresh_public_data(force=True)
+        page = app.page("test message", "csrf")
+        self.assertIn("not live broker quotes", page)
+        self.assertIn("US economic release calendar", page)
+        self.assertIn("PFEI", page)
+        self.assertIn("2099-01-01", page)
+
+
+if __name__ == "__main__":
+    unittest.main()
