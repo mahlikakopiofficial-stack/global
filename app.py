@@ -2,7 +2,7 @@
 import html, json, os, secrets, sqlite3, threading, time, urllib.parse, urllib.request, urllib.error, xml.etree.ElementTree as ET
 import market_data
 import economic_calendar
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -219,16 +219,17 @@ def refresh_public_data(force=False):
             else:
                 for item in records:
                     db.execute("""INSERT INTO calendar_events(uid,summary,start_utc,start_local,timezone,country,
-                      classification,description,source,source_url,fetched_at)
-                      VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(uid) DO UPDATE SET
+                      classification,status,description,source,source_url,fetched_at)
+                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(uid) DO UPDATE SET
                       summary=excluded.summary,start_utc=excluded.start_utc,start_local=excluded.start_local,
                       timezone=excluded.timezone,country=excluded.country,classification=excluded.classification,
-                      description=excluded.description,source=excluded.source,source_url=excluded.source_url,
-                      fetched_at=excluded.fetched_at""",
+                      status=excluded.status,description=excluded.description,source=excluded.source,
+                      source_url=excluded.source_url,fetched_at=excluded.fetched_at""",
                       (item["uid"],item["summary"],item["start_utc"],item["start_local"],item["timezone"],
-                       item["country"],item["classification"],item["description"],item["source"],item["source_url"],stamp))
-                db.execute("DELETE FROM calendar_events WHERE start_utc < ?",(
-                    datetime.now(timezone.utc).replace(year=datetime.now(timezone.utc).year-1).isoformat(),))
+                       item["country"],item["classification"],item["status"],item["description"],
+                       item["source"],item["source_url"],stamp))
+                cutoff=(datetime.now(timezone.utc)-timedelta(days=365)).isoformat()
+                db.execute("DELETE FROM calendar_events WHERE start_utc < ?",(cutoff,))
             db.commit(); db.close(); result[name]=len(records)
         except Exception as e:
             result["errors"].append(name+": "+str(e)[:200])
@@ -249,7 +250,7 @@ def page(message="", csrf_token=""):
     recent_events=rows("SELECT * FROM events ORDER BY id DESC LIMIT 5")
     fx_html="".join(f'<tr><td>{esc(x["base"]+"/"+x["quote"])}</td><td>{float(x["rate"]):,.5f}</td><td>{esc(x["rate_date"])}</td></tr>' for x in fx_rates)
     macro_html="".join(f'<tr><td>{esc(x["label"])}</td><td>{float(x["value"]):,.3f} {esc(x["unit"])}</td><td>{esc(x["period"])}</td><td>{esc(x["footnote"] or "—")}</td></tr>' for x in macro_rows)
-    calendar_html="".join(f'<tr><td>{esc(x["start_local"])}</td><td>{esc(x["timezone"])}</td><td>{esc(x["summary"])}</td><td>{esc(x["classification"])}</td></tr>' for x in calendar_rows)
+    calendar_html="".join(f'<tr><td>{esc(x["start_local"])}</td><td>{esc(x["timezone"])}</td><td>{esc(x["summary"])}</td><td>{esc(x["classification"])}</td><td>{esc(x["status"])}</td></tr>' for x in calendar_rows)
     events_html="".join(f'<li><small>{esc(x["created"])} · {esc(x["level"])}</small> {esc(x["message"])}</li>' for x in recent_events)
     counts={s:sum(1 for d in drafts if d["status"]==s) for s in ("draft","review","approved","rejected")}
     article_html="".join(
@@ -289,7 +290,7 @@ small,.muted{{color:#b9b2a5}}article h3{{font-size:17px}}.notice{{color:#f3d58d}
 <h3>Foreign exchange reference rates</h3><p class="muted">USD base · Frankfurter multi-provider reference rates · not live broker quotes or executable prices.</p>
 <table><thead><tr><th>Pair</th><th>Reference rate</th><th>Rate date</th></tr></thead><tbody>{fx_html or '<tr><td colspan="3">No rates loaded yet. Use Refresh public data.</td></tr>'}</tbody></table>
 <h3>US economic release calendar</h3><p class="muted">Official BLS iCalendar feed · event times shown in the source timezone · PFEI identifies a designated Principal Federal Economic Indicator. This is a US-only calendar, not a global calendar.</p>
-<table><thead><tr><th>Scheduled time</th><th>Timezone</th><th>Release</th><th>Class</th></tr></thead><tbody>{calendar_html or '<tr><td colspan="4">No upcoming BLS events loaded yet. Use Refresh public data.</td></tr>'}</tbody></table>
+<table><thead><tr><th>Scheduled time</th><th>Timezone</th><th>Release</th><th>Class</th><th>Status</th></tr></thead><tbody>{calendar_html or '<tr><td colspan="5">No upcoming BLS events loaded yet. Use Refresh public data.</td></tr>'}</tbody></table>
 <p class="muted">US Bureau of Labor Statistics schedule: <a href="https://www.bls.gov/schedule/" target="_blank" rel="noopener noreferrer">official source</a>. Event times may be revised by the publisher.</p>
 <p class="muted">Values retain provider observation periods. Reference rates and historical macro observations must not be described as real-time market prices.</p></section>
 <section class="panel"><h2>Recent system activity</h2><ul>{events_html or '<li>No activity logged yet.</li>'}</ul></section>
