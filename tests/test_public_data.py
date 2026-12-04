@@ -178,5 +178,55 @@ class PublicDataIntegrationTests(unittest.TestCase):
         self.assertIn("Latest headlines", page)
 
 
+    def test_crypto_refresh_persists_spot_snapshots(self):
+        record = {
+            "symbol": "BTCUSDT", "base": "BTC", "quote": "USDT",
+            "last_price": 91000.0, "price_change_percent_24h": 2.1,
+            "high_price_24h": 92000.0, "low_price_24h": 89000.0,
+            "base_volume_24h": 1200.0, "quote_volume_24h": 109200000.0,
+            "observed_at": "2026-12-04T09:00:00+00:00",
+            "provider": "Binance Spot public market data",
+            "source_url": "https://data-api.binance.vision/api/v3/ticker/24hr",
+        }
+        with patch.object(app.market_data, "fetch_crypto_spot_tickers", return_value=[record]):
+            result = app.refresh_crypto_market_data(force=True)
+        self.assertEqual(result["updated"], 1)
+        self.assertEqual(app.rows("SELECT symbol FROM crypto_market")[0]["symbol"], "BTCUSDT")
+        self.assertEqual(app.rows("SELECT last_price FROM crypto_history")[0]["last_price"], 91000.0)
+
+    def test_prepare_queue_deduplicates_market_briefs_and_official_news(self):
+        db = app.db_connect()
+        app.save_article(db, "https://www.federalreserve.gov/newsevents/pressreleases/monetary2026.htm",
+                         "Federal Reserve announces interest rate decision", "Federal Reserve",
+                         "2026-12-04", "Central Banks")
+        db.execute("""INSERT INTO crypto_market(symbol,base,quote,last_price,price_change_percent_24h,
+                      high_price_24h,low_price_24h,base_volume_24h,quote_volume_24h,observed_at,
+                      provider,source_url,fetched_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   ("BTCUSDT","BTC","USDT",91000.0,2.1,92000.0,89000.0,1200.0,109200000.0,
+                    "2026-12-04T09:00:00+00:00","Binance Spot public market data",
+                    "https://data-api.binance.vision/api/v3/ticker/24hr","2026-12-04T09:00:00+00:00"))
+        db.execute("""INSERT INTO fx_rates(base,quote,rate,rate_date,provider,source_url,data_type,fetched_at)
+                      VALUES(?,?,?,?,?,?,?,?)""",
+                   ("USD","KWD",0.306,"2026-12-03","Test FX","https://example.com/fx",
+                    "reference","2026-12-04T09:00:00+00:00"))
+        db.commit()
+        db.close()
+
+        first = app.prepare_publishing_queue()
+        second = app.prepare_publishing_queue()
+        self.assertEqual(first, {"market_brief": 1, "major_news": 1})
+        self.assertEqual(second, {"market_brief": 0, "major_news": 0})
+        statuses = {row["content_type"]: row["status"]
+                    for row in app.rows("SELECT content_type,status FROM publishing_queue")}
+        self.assertEqual(statuses["market_brief"], "awaiting_media_and_account_setup")
+        self.assertEqual(statuses["major_news"], "needs_editor_review")
+
+    def test_dashboard_shows_crypto_and_social_queue_panels(self):
+        page = app.page()
+        self.assertIn("Crypto spot snapshot", page)
+        self.assertIn("Social publishing queue", page)
+        self.assertIn("publishing is disabled", page.lower())
+
+
 if __name__ == "__main__":
     unittest.main()
