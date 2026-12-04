@@ -375,8 +375,19 @@ def prepare_publishing_queue():
         except (TypeError,ValueError):
             due=True
     if due:
-        crypto=rows("SELECT * FROM crypto_market ORDER BY symbol")
-        fx=rows("SELECT * FROM fx_rates WHERE base='USD' ORDER BY quote")
+        crypto_all=rows("SELECT * FROM crypto_market ORDER BY symbol")
+        freshness_minutes=max(60,int(C.get("crypto_refresh_minutes",15))*4)
+        crypto_cutoff=datetime.now(timezone.utc)-timedelta(minutes=freshness_minutes)
+        crypto=[]
+        for row in crypto_all:
+            try:
+                captured=datetime.fromisoformat(row["fetched_at"])
+                if captured.tzinfo is None: captured=captured.replace(tzinfo=timezone.utc)
+                if captured >= crypto_cutoff: crypto.append(row)
+            except (TypeError,ValueError):
+                continue
+        fx_cutoff=(datetime.now(timezone.utc)-timedelta(days=5)).date().isoformat()
+        fx=rows("SELECT * FROM fx_rates WHERE base='USD' AND rate_date>=? ORDER BY quote",(fx_cutoff,))
         if crypto or fx:
             snapshot=max([str(x["observed_at"]) for x in crypto] +
                          [str(x["rate_date"]) for x in fx], default=now())
