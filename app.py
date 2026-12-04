@@ -162,6 +162,20 @@ def make_draft(article, format_type="news_brief"):
         "[Write a concise, factual summary in original wording after checking the linked report.]\n\n"
         "Key context: [One useful, neutral point.]\n"
         "Read more: [Keep the original source link.]\n\n",
+      "youtube_short": common +
+        "Target duration: 30–60 seconds\\n\\n"
+        "0–5 sec — Opening:\\n[Introduce the verified development clearly; avoid sensationalism.]\\n\\n"
+        "5–20 sec — What happened:\\n[State the key facts, date and source.]\\n\\n"
+        "20–45 sec — Why it matters:\\n[Explain one important point in plain language.]\\n\\n"
+        "45–60 sec — Closing:\\n[Summarise the context and say: Understand the World. Follow the Markets.]\\n\\n",
+      "youtube_briefing": common +
+        "Target duration: 2–4 minutes\\n\\n"
+        "Opening:\\n[Set the topic and date.]\\n\\n"
+        "Verified developments:\\n[Explain the central facts with source attribution.]\\n\\n"
+        "Background and context:\\n[Explain what viewers need to know.]\\n\\n"
+        "Why it matters:\\n[Explain broad implications without predicting markets.]\\n\\n"
+        "Uncertainties and caveats:\\n[State what is unknown or data limitations.]\\n\\n"
+        "Closing:\\nUnderstand the World. Follow the Markets.\\n\\n",
       "youtube_script": common +
         "Opening:\n[Introduce the development without sensationalism.]\n\n"
         "What happened:\n[Explain the verified facts and date.]\n\n"
@@ -294,7 +308,7 @@ def page(message="", csrf_token=""):
       f'<article><small>{esc(a["category"])} · {esc(a["source"])} · {esc(a["published"] or "Date unavailable")}</small>'
       f'<h3>{esc(a["title"])}</h3><a target="_blank" rel="noopener noreferrer" href="{esc(a["url"])}">Read original source</a>'
       f'<form method="post" action="/draft"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}"><input type="hidden" name="article_id" value="{a["id"]}">'
-      f'<select name="format_type"><option value="news_brief">News brief</option><option value="social_caption">Social caption</option><option value="youtube_script">YouTube script</option><option value="explainer">Explainer</option></select><button>Create draft</button></form></article>'
+      f'<select name="format_type"><option value="news_brief">News brief</option><option value="social_caption">Social caption</option><option value="youtube_short">YouTube Short (30–60s)</option><option value="youtube_briefing">YouTube briefing (2–4 min)</option><option value="youtube_script">YouTube script</option><option value="explainer">Explainer</option></select><button>Create draft</button></form></article>'
       for a in articles)
     draft_html=""
     for d in drafts:
@@ -303,7 +317,7 @@ def page(message="", csrf_token=""):
           f'<input type="hidden" name="draft_id" value="{d["id"]}"><textarea name="body">{esc(d["body"])}</textarea>'
           f'<div class="actions"><button name="status" value="draft">Save draft</button>'
           f'<button name="status" value="review">Send to review</button>'
-          f'<button name="status" value="approved">Approve for publishing</button>'
+          f'<button name="status" value="approved">Approve copy (publishing OFF)</button>'
           f'<button name="status" value="rejected">Reject</button></div></form>'
           f'<small>Source: {esc(d["source"])} · <a href="{esc(d["url"])}" target="_blank" rel="noopener">Open original</a></small></article>')
     msg=f'<p class="notice">{esc(message)}</p>' if message else ""
