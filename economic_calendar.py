@@ -86,6 +86,7 @@ def parse_ics(text, default_tz=DEFAULT_BLS_TZ):
                         "timezone": tz_name,
                         "country": "United States",
                         "classification": classification,
+                        "status": current.get("STATUS", "CONFIRMED").upper(),
                         "description": current.get("DESCRIPTION", "")[:2000],
                         "source": "US Bureau of Labor Statistics",
                         "source_url": BLS_SCHEDULE_URL,
