@@ -118,7 +118,8 @@ def parse_rss(xml_text, feed):
         if not url and link_candidates:
             url=sorted(link_candidates)[0][1]
         if not url:
-            url=(item.attrib.get("about") or "").strip()
+            about=next((value for key,value in item.attrib.items() if key.split("}")[-1]=="about"),"")
+            url=about.strip()
         url=urllib.parse.urljoin(feed["url"],url)
         if not title or not safe_http_url(url):
             continue
