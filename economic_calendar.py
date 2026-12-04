@@ -1,6 +1,6 @@
 """Official economic release calendar adapters for MAHLIKA."""
 import urllib.request
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 BLS_ICS_URL = "https://www.bls.gov/schedule/news_release/bls.ics"
@@ -42,6 +42,20 @@ def _parse_property(line):
     return key, params, _unescape(value)
 
 
+def _nth_sunday(year, month, occurrence):
+    first = date(year, month, 1)
+    first_sunday = 1 + ((6 - first.weekday()) % 7)
+    return first_sunday + 7 * (occurrence - 1)
+
+
+def _eastern_timezone(local_dt):
+    """Modern US Eastern DST rules; avoids a Windows tzdata dependency."""
+    start = datetime(local_dt.year, 3, _nth_sunday(local_dt.year, 3, 2), 2, 0)
+    end = datetime(local_dt.year, 11, _nth_sunday(local_dt.year, 11, 1), 2, 0)
+    offset = -4 if start <= local_dt < end else -5
+    return timezone(timedelta(hours=offset))
+
+
 def _parse_start(value, params, default_tz=DEFAULT_BLS_TZ):
     if params.get("VALUE", "").upper() == "DATE" or (len(value) == 8 and "T" not in value):
         parsed = datetime.combine(date(int(value[:4]), int(value[4:6]), int(value[6:8])), time.min)
@@ -53,6 +67,8 @@ def _parse_start(value, params, default_tz=DEFAULT_BLS_TZ):
     else:
         parsed = datetime.strptime(value, "%Y%m%dT%H%M%S")
         tz_name = params.get("TZID", default_tz)
+    if tz_name in ("America/New_York", "US/Eastern"):
+        return parsed.replace(tzinfo=_eastern_timezone(parsed)), tz_name
     try:
         zone = ZoneInfo(tz_name)
     except ZoneInfoNotFoundError as exc:
@@ -77,7 +93,12 @@ def parse_ics(text, default_tz=DEFAULT_BLS_TZ):
                 if summary and raw_start[0]:
                     start, tz_name = _parse_start(raw_start[0], raw_start[1], default_tz)
                     lower_summary = summary.casefold()
-                    classification = "PFEI" if any(term in lower_summary for term in PFEI_TERMS) else "Other BLS release"
+                    if "holiday" in lower_summary:
+                        classification = "Holiday"
+                    elif any(term in lower_summary for term in PFEI_TERMS):
+                        classification = "PFEI"
+                    else:
+                        classification = "Other BLS release"
                     events.append({
                         "uid": raw_uid or (summary + "|" + start.isoformat()),
                         "summary": summary[:300],
