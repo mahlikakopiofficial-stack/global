@@ -51,6 +51,38 @@ END:VCALENDAR
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0]["summary"], "Christmas Day - Federal holiday")
 
+    def test_eastern_daylight_and_standard_offsets(self):
+        text = """BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:summer
+DTSTART;TZID=America/New_York:20260710T083000
+SUMMARY:Summer release
+END:VEVENT
+BEGIN:VEVENT
+UID:winter
+DTSTART;TZID=America/New_York:20261210T083000
+SUMMARY:Winter release
+END:VEVENT
+END:VCALENDAR
+"""
+        events = economic_calendar.parse_ics(text)
+        self.assertTrue(events[0]["start_local"].endswith("-04:00"))
+        self.assertEqual(events[0]["start_utc"], "2026-07-10T12:30:00+00:00")
+        self.assertTrue(events[1]["start_local"].endswith("-05:00"))
+        self.assertEqual(events[1]["start_utc"], "2026-12-10T13:30:00+00:00")
+
+    def test_classifies_holidays_separately(self):
+        text = """BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:holiday
+DTSTART;VALUE=DATE:20261225
+SUMMARY:Christmas Day Holiday
+END:VEVENT
+END:VCALENDAR
+"""
+        events = economic_calendar.parse_ics(text)
+        self.assertEqual(events[0]["classification"], "Holiday")
+
     def test_ignores_incomplete_events(self):
         text = """BEGIN:VCALENDAR
 BEGIN:VEVENT
