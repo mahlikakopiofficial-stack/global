@@ -197,7 +197,7 @@ class Handler(BaseHTTPRequestHandler):
         host=self.headers.get("Host","").split(":")[0].strip("[]").lower()
         if host not in ("127.0.0.1","localhost","::1"): return False
         origin=self.headers.get("Origin")
-        if origin and not origin.startswith("http://"+self.headers.get("Host","")): return False
+        if origin and origin not in ("http://"+self.headers.get("Host",""),): return False
         return bool(cookie and submitted and secrets.compare_digest(cookie,submitted))
     def do_GET(self):
         if self.path!="/": self.send_error(404); return
