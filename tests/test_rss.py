@@ -1,9 +1,59 @@
+import os
+import tempfile
 import unittest
+from unittest.mock import patch
 
 import app
 
 
 class RSSParserTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.old_db = app.DB
+        app.DB = os.path.join(self.temp.name, "rss_test.db")
+        app.db_connect().close()
+
+    def tearDown(self):
+        app.DB = self.old_db
+        self.temp.cleanup()
+
+    def test_collect_rss_records_successful_source_health(self):
+        feed = {"url":"https://publisher.example/rss.xml","name":"Publisher","category":"Markets"}
+        xml = """<rss version="2.0"><channel><item>
+          <title>Fresh official update</title><link>https://publisher.example/story/5</link>
+          <pubDate>Fri, 04 Dec 2026 08:30:00 GMT</pubDate><description>Summary</description>
+        </item></channel></rss>"""
+        with patch.dict(app.C, {"rss_feeds":[feed]}), patch.object(app,"http_get",return_value=xml):
+            db=app.db_connect()
+            added,errors=app.collect_rss(db)
+            db.commit()
+            db.close()
+        health=app.rows("SELECT * FROM source_health WHERE name='Publisher'")[0]
+        self.assertEqual(added,1)
+        self.assertEqual(errors,[])
+        self.assertEqual(health["status"],"OK")
+        self.assertTrue(health["last_success"])
+        self.assertEqual(health["item_count"],1)
+        self.assertEqual(health["latest_title"],"Fresh official update")
+
+    def test_failed_poll_preserves_last_success_and_records_issue(self):
+        feed = {"url":"https://publisher.example/rss.xml","name":"Publisher","category":"Markets"}
+        xml = """<rss version="2.0"><channel><item>
+          <title>Fresh official update</title><link>https://publisher.example/story/5</link>
+        </item></channel></rss>"""
+        with patch.dict(app.C, {"rss_feeds":[feed]}), patch.object(app,"http_get",side_effect=[xml,RuntimeError("timeout")]):
+            db=app.db_connect()
+            app.collect_rss(db)
+            db.commit()
+            first=db.execute("SELECT last_success FROM source_health WHERE name='Publisher'").fetchone()["last_success"]
+            app.collect_rss(db)
+            db.commit()
+            db.close()
+        health=app.rows("SELECT * FROM source_health WHERE name='Publisher'")[0]
+        self.assertEqual(health["status"],"ERROR")
+        self.assertEqual(health["last_success"],first)
+        self.assertIn("timeout",health["error"])
+        self.assertEqual(health["latest_title"],"Fresh official update")
     def test_rss_2_feed(self):
         xml = """<?xml version="1.0"?>
         <rss version="2.0"><channel><item>
