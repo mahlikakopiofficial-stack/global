@@ -27,6 +27,7 @@ The computer and app must remain running for local scheduled collection. Sleep o
 - Python not found: install Python 3.10+ and enable PATH, then reopen the terminal.
 - No stories: press Collect latest news now; inspect source errors/log output; providers may be temporarily unavailable.
 - Duplicate stories: URL deduplication is expected; syndicated stories with different URLs may still appear more than once.
+- RSS source health: open the dashboard's RSS source health panel after a collection run. OK means the latest poll succeeded; ERROR shows the latest failed poll while preserving the last successful timestamp; STALE means a formerly healthy feed has not been checked for three collection intervals (minimum one hour). Some official publishers may rate-limit or temporarily block automated requests; use the publisher link and do not infer feed health from the configured URL alone.
 - Browser cannot connect: confirm the terminal says MAHLIKA is running and use the same computer.
 - Never solve a connection issue by binding to 0.0.0.0 or exposing the port publicly.
 
