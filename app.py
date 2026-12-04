@@ -108,6 +108,8 @@ def collect_gdelt(db):
     return added,errors
 def parse_rss(xml_text, feed):
     """Parse RSS 2.0, RSS 1.0/RDF and Atom entries into normalized article records."""
+    if "<!DOCTYPE" in xml_text.upper() or "<!ENTITY" in xml_text.upper():
+        raise ValueError("RSS feed includes a prohibited DTD/entity declaration.")
     root=ET.fromstring(xml_text)
     entries=[node for node in root.iter() if node.tag.split("}")[-1] in ("item","entry")]
     parsed=[]
@@ -161,6 +163,8 @@ def collect():
     db=db_connect()
     try:
         a,e=collect_gdelt(db); b,f=collect_rss(db); db.commit()
+        for issue in e+f:
+            event("WARN","Source collection issue: "+issue)
         event("INFO",f"Collection finished: {a+b} new items; {len(e+f)} source errors.")
         return a+b,e+f
     finally: db.close()
@@ -323,7 +327,7 @@ def page(message="", csrf_token=""):
     counts={s:sum(1 for d in drafts if d["status"]==s) for s in ("draft","review","approved","rejected")}
     article_html="".join(
       f'<article><small>{esc(a["category"])} · {esc(a["source"])} · {esc(a["published"] or "Date unavailable")}</small>'
-      f'<h3>{esc(a["title"])}</h3><a target="_blank" rel="noopener noreferrer" href="{esc(a["url"])}">Read original source</a>'
+      f'<h3>{esc(a["title"])}</h3><p class="muted">{esc(a["summary"])}</p><a target="_blank" rel="noopener noreferrer" href="{esc(a["url"])}">Read original source</a>'
       f'<form method="post" action="/draft"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}"><input type="hidden" name="article_id" value="{a["id"]}">'
       f'<select name="format_type"><option value="news_brief">News brief</option><option value="social_caption">Social caption</option><option value="youtube_short">YouTube Short (30–60s)</option><option value="youtube_briefing">YouTube briefing (2–4 min)</option><option value="youtube_script">YouTube script</option><option value="explainer">Explainer</option></select><button>Create draft</button></form></article>'
       for a in articles)
