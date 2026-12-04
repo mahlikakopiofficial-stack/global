@@ -9,9 +9,15 @@ This register separates confirmed official feeds from discovery-only sources. A 
 | Federal Reserve Board | https://www.federalreserve.gov/feeds/press_all.xml | https://www.federalreserve.gov/feeds/feeds.htm | US central-bank press releases |
 | European Central Bank | https://www.ecb.europa.eu/rss/press.html | https://www.ecb.europa.eu/home/html/rss.en.html | ECB releases, speeches and interviews |
 | Bank of England | https://www.bankofengland.co.uk/rss/news | https://www.bankofengland.co.uk/news | UK central-bank news |
-| US Bureau of Labor Statistics | https://www.bls.gov/schedule/news_release/bls.ics | https://www.bls.gov/schedule/ | US scheduled economic releases (iCalendar) |
+| US Bureau of Labor Statistics — Latest releases | https://www.bls.gov/feed/bls_latest.rss | https://www.bls.gov/help/hlp_rss.htm | US statistical releases and updates |
+| US Bureau of Labor Statistics — CPI | https://blsmon1.bls.gov/feed/cpi_latest.rss | https://blsmon1.bls.gov/feed/ | US consumer-price releases |
+| US Bureau of Labor Statistics — Employment Situation | https://blsmon1.bls.gov/feed/empsit.rss | https://blsmon1.bls.gov/feed/ | US employment report releases |
+| US Energy Information Administration — Today in Energy | https://www.eia.gov/rss/todayinenergy.xml | https://www.eia.gov/tools/rssfeeds/ | Energy market analysis and data context |
+| US Energy Information Administration — Press releases | https://www.eia.gov/rss/press_rss.xml | https://www.eia.gov/tools/rssfeeds/ | Official US energy releases |
+| Bank for International Settlements | https://www.bis.org/doclist/all_pressrels.rss | https://www.bis.org/rss | International central-bank and financial-system releases |
+| US Bureau of Labor Statistics — Release calendar | https://www.bls.gov/schedule/news_release/bls.ics | https://www.bls.gov/schedule/ | US scheduled economic releases (iCalendar) |
 
-Official directories are linked so maintainers can verify endpoints if providers change them. The ECB and Federal Reserve publish official RSS directories.
+Official provider pages are linked so maintainers can verify endpoints if providers change them. The Federal Reserve, BLS, EIA and BIS publish official feed directories or feed documentation.
 
 ## Additional official discovery directories (not yet polled)
 
