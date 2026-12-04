@@ -21,6 +21,31 @@ class FrankfurterParserTests(unittest.TestCase):
             market_data.parse_frankfurter({"rates": {}}, "USD")
 
 
+class AssetReferenceTests(unittest.TestCase):
+    def test_fetches_supported_assets_and_records_partial_coverage(self):
+        def fake_request(url, timeout=15):
+            code = url.rsplit("/", 2)[-2].upper()
+            if code in ("XAU", "BTC"):
+                return {"date": "2026-12-03", "base": code, "quote": "USD",
+                        "rate": 3900.0 if code == "XAU" else 91000.0}
+            raise ValueError("Not currently available")
+
+        from unittest.mock import patch
+        with patch.object(market_data, "_request", side_effect=fake_request):
+            result = market_data.fetch_asset_reference_rates()
+
+        self.assertEqual([x["base"] for x in result["records"]], ["XAU", "BTC"])
+        self.assertEqual(result["records"][0]["asset_label"], "Gold (per troy ounce)")
+        self.assertEqual(result["records"][0]["data_type"], "asset_reference")
+        self.assertEqual(len(result["errors"]), 4)
+
+    def test_raises_when_no_asset_reference_is_available(self):
+        from unittest.mock import patch
+        with patch.object(market_data, "_request", side_effect=ValueError("Unavailable")):
+            with self.assertRaises(ValueError):
+                market_data.fetch_asset_reference_rates()
+
+
 class BLSParserTests(unittest.TestCase):
     def test_selects_latest_month_not_annual_average(self):
         payload = {
