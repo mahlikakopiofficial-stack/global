@@ -1,0 +1,16 @@
+{
+  "host": "127.0.0.1",
+  "port": 8765,
+  "refresh_minutes": 30,
+  "auto_collect": true,
+  "auto_publish": false,
+  "max_articles_per_category": 15,
+  "categories": {
+    "Global Finance": "\"finance\" OR \"financial markets\" OR economy",
+    "Crypto": "cryptocurrency OR bitcoin OR ethereum",
+    "Forex": "forex OR currency markets OR exchange rates",
+    "Stocks": "stock market OR shares OR equities",
+    "Commodities": "gold price OR oil price OR commodities",
+    "Central Banks": "central bank OR interest rates OR monetary policy"
+  }
+}
