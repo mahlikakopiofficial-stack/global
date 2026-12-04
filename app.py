@@ -74,6 +74,10 @@ def db_connect():
       rate REAL NOT NULL, rate_date TEXT NOT NULL, provider TEXT NOT NULL,
       source_url TEXT NOT NULL, data_type TEXT NOT NULL, fetched_at TEXT NOT NULL,
       PRIMARY KEY(base, quote))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS market_history(
+      base TEXT NOT NULL, quote TEXT NOT NULL, label TEXT NOT NULL, asset_class TEXT NOT NULL,
+      rate REAL NOT NULL, rate_date TEXT NOT NULL, provider TEXT NOT NULL,
+      captured_at TEXT NOT NULL, PRIMARY KEY(base, quote, rate_date))""")
     db.execute("""CREATE TABLE IF NOT EXISTS macro_indicators(
       series_id TEXT PRIMARY KEY, label TEXT NOT NULL, unit TEXT NOT NULL, value REAL NOT NULL,
       period TEXT NOT NULL, observation_year INTEGER NOT NULL, observation_period TEXT NOT NULL,
@@ -309,6 +313,11 @@ def refresh_public_data(force=False):
                       rate=excluded.rate,rate_date=excluded.rate_date,provider=excluded.provider,
                       source_url=excluded.source_url,data_type=excluded.data_type,fetched_at=excluded.fetched_at""",
                       (item["base"],item["quote"],item["rate"],item["rate_date"],item["provider"],item["source_url"],item["data_type"],stamp))
+                    db.execute("""INSERT INTO market_history(base,quote,label,asset_class,rate,rate_date,provider,captured_at)
+                      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(base,quote,rate_date) DO UPDATE SET
+                      rate=excluded.rate,provider=excluded.provider,captured_at=excluded.captured_at""",
+                      (item["base"],item["quote"],item["base"]+"/"+item["quote"],"Foreign exchange",
+                       item["rate"],item["rate_date"],item["provider"],stamp))
             elif name=="assets":
                 for item in records:
                     db.execute("""INSERT INTO asset_rates(base,quote,label,asset_class,rate,rate_date,provider,
@@ -319,6 +328,12 @@ def refresh_public_data(force=False):
                       data_type=excluded.data_type,fetched_at=excluded.fetched_at""",
                       (item["base"],item["quote"],item["asset_label"],item["asset_class"],item["rate"],
                        item["rate_date"],item["provider"],item["source_url"],item["data_type"],stamp))
+                    db.execute("""INSERT INTO market_history(base,quote,label,asset_class,rate,rate_date,provider,captured_at)
+                      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(base,quote,rate_date) DO UPDATE SET
+                      label=excluded.label,asset_class=excluded.asset_class,rate=excluded.rate,
+                      provider=excluded.provider,captured_at=excluded.captured_at""",
+                      (item["base"],item["quote"],item["asset_label"],item["asset_class"],
+                       item["rate"],item["rate_date"],item["provider"],stamp))
             elif name=="macro":
                 for item in records:
                     db.execute("""INSERT INTO macro_indicators(series_id,label,unit,value,period,observation_year,
@@ -367,6 +382,32 @@ def refresh_public_data(force=False):
 def rows(query,args=()):
     db=db_connect(); out=db.execute(query,args).fetchall(); db.close(); return out
 def esc(v): return html.escape(str(v or ""),quote=True)
+
+def market_line_chart(title, points):
+    """Render a small SVG line chart from dated daily reference snapshots."""
+    if len(points) < 2:
+        return (f'<div class="chart-card"><h3>{esc(title)}</h3>'
+                '<p class="muted">History is building from dated reference snapshots. '
+                'No intraday/live candles are available in this version.</p></div>')
+    values=[float(p["rate"]) for p in points]
+    low,high=min(values),max(values)
+    width,height,pad=520,150,18
+    span=(high-low) or max(abs(high)*0.01,0.000001)
+    coords=[]
+    for index,value in enumerate(values):
+        x=pad+(width-2*pad)*index/(len(values)-1)
+        y=height-pad-(value-low)/span*(height-2*pad)
+        coords.append(f"{x:.1f},{y:.1f}")
+    poly=" ".join(coords)
+    return (f'<div class="chart-card"><div class="chart-head"><h3>{esc(title)}</h3>'
+            f'<b>{values[-1]:,.4f}</b></div>'
+            f'<svg class="market-chart" viewBox="0 0 {width} {height}" role="img" aria-label="{esc(title)} dated reference history">'
+            '<line x1="18" y1="132" x2="502" y2="132" stroke="#333b45" stroke-width="1"/>'
+            f'<polyline points="{poly}" fill="none" stroke="#d6b66d" stroke-width="3" '
+            'stroke-linecap="round" stroke-linejoin="round"/>'
+            '</svg><div class="chart-dates"><span>'+esc(points[0]["rate_date"])+'</span><span>'
+            +esc(points[-1]["rate_date"])+'</span></div></div>')
+
 def page(message="", csrf_token=""):
     articles=rows("SELECT * FROM articles ORDER BY collected DESC LIMIT 100")
     drafts=rows("SELECT d.*,a.source,a.url FROM drafts d LEFT JOIN articles a ON a.id=d.article_id ORDER BY d.updated DESC LIMIT 100")
@@ -409,6 +450,21 @@ def page(message="", csrf_token=""):
     events_html="".join(f'<li><small>{esc(x["created"])} · {esc(x["level"])}</small> {esc(x["message"])}</li>' for x in recent_events)
     sync_html=(f'<p class="muted">Last retrieved (UTC) — FX: {esc(fx_sync or "not yet loaded")} · Metal/crypto references: {esc(asset_sync or "not yet loaded")} · US macro: {esc(macro_sync or "not yet loaded")} · BLS calendar: {esc(calendar_sync or "not yet loaded")}</p>')
     counts={s:sum(1 for d in drafts if d["status"]==s) for s in ("draft","review","approved","rejected")}
+    category_counts={}
+    for item in articles:
+        category=item["category"] or "Other"
+        category_counts[category]=category_counts.get(category,0)+1
+    max_count=max(category_counts.values(),default=1)
+    chart_rows="".join(
+        f'<div class="bar-row"><span>{esc(k)}</span><div class="bar-track"><i style="width:{max(3,int(v/max_count*100))}%"></i></div><b>{v}</b></div>'
+        for k,v in sorted(category_counts.items(),key=lambda pair:(-pair[1],pair[0]))
+    ) or '<p class="muted">This chart populates after the first news collection.</p>'
+    market_charts=[]
+    for code,label in (("BTC","Bitcoin / USD"),("ETH","Ethereum / USD"),("XAU","Gold / USD"),("XAG","Silver / USD")):
+        history=rows("SELECT rate,rate_date FROM market_history WHERE base=? AND quote='USD' ORDER BY rate_date DESC LIMIT 30",(code,))
+        history=list(reversed(history))
+        market_charts.append(market_line_chart(label,history))
+    market_charts_html="".join(market_charts)
     article_html="".join(
       f'<article><small>{esc(a["category"])} · {esc(a["source"])} · {esc(a["published"] or "Date unavailable")}</small>'
       f'<h3>{esc(a["title"])}</h3><p class="muted">{esc(a["summary"])}</p><a target="_blank" rel="noopener noreferrer" href="{esc(a["url"])}">Read original source</a>'
@@ -427,21 +483,29 @@ def page(message="", csrf_token=""):
           f'<small>Source: {esc(d["source"])} · <a href="{esc(d["url"])}" target="_blank" rel="noopener">Open original</a></small></article>')
     msg=f'<p class="notice">{esc(message)}</p>' if message else ""
     return f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MAHLIKA Control Center</title><style>
-*{{box-sizing:border-box}}table{{width:100%;border-collapse:collapse;margin:8px 0}}th,td{{text-align:left;padding:8px;border-bottom:1px solid #39342a}}select{{background:#101010;color:#eee;padding:9px;border:1px solid #555;border-radius:6px;max-width:100%}}body{{background:#101010;color:#f5f1e8;font:15px Arial;margin:0;line-height:1.5}}
-header{{padding:22px max(18px,calc((100% - 1080px)/2));background:#191919;border-bottom:1px solid #b49350}}
-main{{max-width:1080px;margin:22px auto;padding:0 16px}}.gold,a,summary{{color:#dfc27b}}.brand{{letter-spacing:5px;color:#dfc27b;font-weight:bold}}
-.panel,article{{background:#191919;border:1px solid #39342a;border-radius:10px;padding:16px;margin-bottom:14px}}
-button{{background:#d0ae66;color:#17130b;border:0;border-radius:6px;padding:10px 13px;font-weight:bold;cursor:pointer;margin:5px 5px 5px 0}}
-textarea{{width:100%;min-height:190px;background:#101010;color:#eee;padding:12px;border:1px solid #555;border-radius:6px;font:14px/1.5 Arial}}
-small,.muted{{color:#b9b2a5}}article h3{{font-size:17px}}.notice{{color:#f3d58d}}.stats{{display:flex;gap:12px;flex-wrap:wrap}}.stat{{background:#24211b;padding:10px 14px;border-radius:8px}}
-</style></head><body><header><div class="brand">MAHLIKA</div><h1>Global Financial News Desk</h1><div class="muted">Understand the World. Follow the Markets.</div></header>
-<main>{msg}<section class="panel"><h2>Control center</h2><p class="muted">Local editorial workspace · public source discovery · local SQLite archive</p>
-<form method="post" action="/collect"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}"><button>Collect latest news now</button></form>
+<meta http-equiv="refresh" content="60"><title>MAHLIKA — Global Market Brief</title><style>
+*{{box-sizing:border-box}}body{{background:#0d1014;color:#f1f2f4;font:14px/1.55 Arial,sans-serif;margin:0}}
+header{{padding:22px max(18px,calc((100% - 1120px)/2));background:#12161b;border-bottom:1px solid #303640}}
+main{{max-width:1120px;margin:20px auto;padding:0 16px}}a,summary{{color:#dfc27b}}.brand{{letter-spacing:4px;color:#dfc27b;font-weight:700}}
+.panel,article,.chart-card{{background:#151a20;border:1px solid #2a3038;border-radius:10px;padding:15px;margin-bottom:12px}}
+button{{background:#d6b66d;color:#17130b;border:0;border-radius:6px;padding:9px 12px;font-weight:bold;cursor:pointer;margin:5px 5px 5px 0}}
+textarea,select{{width:100%;background:#0e1217;color:#eee;padding:10px;border:1px solid #3b424c;border-radius:6px;font:14px/1.5 Arial}}
+small,.muted{{color:#9ba3ad}}article h3{{font-size:16px}}.notice{{color:#f3d58d}}.stats{{display:flex;gap:8px;flex-wrap:wrap}}.stat{{background:#222932;padding:8px 12px;border-radius:8px}}
+table{{width:100%;border-collapse:collapse;margin:8px 0;display:block;overflow-x:auto;white-space:nowrap}}th,td{{text-align:left;padding:8px;border-bottom:1px solid #303640}}
+details{{border:1px solid #2a3038;border-radius:8px;padding:12px;margin:10px 0;background:#12171c}}summary{{cursor:pointer;font-weight:600}}
+.bar-row{{display:grid;grid-template-columns:145px 1fr 28px;gap:10px;align-items:center;margin:9px 0;color:#cbd0d7}}
+.bar-track{{height:9px;background:#29313a;border-radius:9px;overflow:hidden}}.bar-track i{{display:block;height:100%;background:#c6a45c;border-radius:9px}}
+.chart-head{{display:flex;justify-content:space-between;gap:12px;align-items:center}}.chart-head h3{{margin:0}}.chart-head b{{color:#dfc27b}}
+.market-chart{{width:100%;height:150px;display:block;margin-top:8px}}.chart-dates{{display:flex;justify-content:space-between;color:#929ba7;font-size:11px}}
+@media(max-width:600px){{.bar-row{{grid-template-columns:105px 1fr 22px;font-size:12px}}main{{margin:14px auto}}}}
+</style></head><body><header><div class="brand">MAHLIKA</div><h1>Global Market Brief</h1><div class="muted">Understand the World. Follow the Markets. · Auto-refreshes every 60 seconds</div></header>
+<main>{msg}<section class="panel"><h2>Overview</h2><p class="muted">Local editorial workspace · public source discovery · local SQLite archive</p>
 <div class="stats"><span class="stat">Stories: {len(articles)}</span><span class="stat">Drafts: {counts["draft"]}</span><span class="stat">In review: {counts["review"]}</span><span class="stat">Approved: {counts["approved"]}</span></div>
 <p class="muted">Auto-collection: {"On" if C.get("auto_collect") else "Off"} · Interval: {int(C.get("refresh_minutes",30))} minutes · Social publishing: OFF until official account setup and tests.</p>
 <p class="muted">GDELT is discovery, not verification. Review each original source. No trading execution is provided.</p></section>
-<section class="panel"><h2>Public reference data</h2>
+<section class="panel"><h2>News by topic</h2><p class="muted">Story volume by category. This is editorial activity, not market performance.</p>{chart_rows}</section>
+<section class="panel"><h2>Market reference charts</h2><p class="muted">Dated daily reference snapshots only; no intraday candles or broker-executable prices. History accumulates as successful refreshes arrive.</p>{market_charts_html}</section>
+<details><summary>Market data & economic calendar</summary>
 <form method="post" action="/market-refresh"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}"><button>Refresh public data</button></form>
 {sync_html}
 <h3>Foreign exchange reference rates</h3><p class="muted">USD base · Frankfurter multi-provider reference rates · not live broker quotes or executable prices.</p>
@@ -451,13 +515,16 @@ small,.muted{{color:#b9b2a5}}article h3{{font-size:17px}}.notice{{color:#f3d58d}
 <h3>US economic release calendar</h3><p class="muted">Official BLS iCalendar feed · event times shown in the source timezone · PFEI identifies a designated Principal Federal Economic Indicator. This is a US-only calendar, not a global calendar.</p>
 <table><thead><tr><th>Scheduled time</th><th>Timezone</th><th>Release</th><th>Class</th><th>Status</th></tr></thead><tbody>{calendar_html or '<tr><td colspan="5">No upcoming BLS events loaded yet. Use Refresh public data.</td></tr>'}</tbody></table>
 <p class="muted">US Bureau of Labor Statistics schedule: <a href="https://www.bls.gov/schedule/" target="_blank" rel="noopener noreferrer">official source</a>. Event times may be revised by the publisher.</p>
-<p class="muted">Values retain provider observation periods. Reference rates and historical macro observations must not be described as real-time market prices.</p></section>
-<section class="panel"><h2>RSS source health</h2><p class="muted">Each configured RSS/Atom source reports its most recent poll, last successful poll, item count and latest headline. Failures are shown as ERROR; a healthy source becomes STALE if it has not been checked for three collection intervals (minimum one hour). An error does not erase the last successful timestamp.</p>
+<p class="muted">Values retain provider observation periods. Reference rates and historical macro observations must not be described as real-time market prices.</p></details>
+<details><summary>RSS source health</summary><p class="muted">Each configured RSS/Atom source reports its most recent poll, last successful poll, item count and latest headline. Failures are shown as ERROR; a healthy source becomes STALE if it has not been checked for three collection intervals (minimum one hour). An error does not erase the last successful timestamp.</p>
 <table><thead><tr><th>Publisher</th><th>Status</th><th>Last checked (UTC)</th><th>Last success (UTC)</th><th>Items</th><th>Latest item</th><th>Last issue</th></tr></thead>
-<tbody>{source_health_html or '<tr><td colspan="7">No RSS source checks yet. Collect latest news to initialize monitoring.</td></tr>'}</tbody></table></section>
-<section class="panel"><h2>Recent system activity</h2><ul>{events_html or '<li>No activity logged yet.</li>'}</ul></section>
-<section><h2>Editorial queue</h2>{draft_html or '<p class="muted">No drafts yet. Create a draft from a story below.</p>'}</section>
-<section><h2>Latest source discoveries</h2>{article_html or '<p class="muted">No stories collected yet. Select Collect latest news now.</p>'}</section>
+<tbody>{source_health_html or '<tr><td colspan="7">No RSS source checks yet. Collect latest news to initialize monitoring.</td></tr>'}</tbody></table></details>
+<details><summary>Recent system activity</summary><ul>{events_html or '<li>No activity logged yet.</li>'}</ul></details>
+<details><summary>Editorial queue</summary>{draft_html or '<p class="muted">No drafts yet. Create a draft from a story below.</p>'}</details>
+<section><h2>Latest headlines</h2>{article_html or '<p class="muted">No stories collected yet. Select Collect latest news now.</p>'}</section>
+<details><summary>Manual controls</summary><p class="muted">Normally not needed. News and public reference data are scheduled automatically while this app is running.</p>
+<form method="post" action="/collect"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}"><button>Collect news now</button></form>
+<form method="post" action="/market-refresh"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}"><button>Refresh public data now</button></form></details>
 <p class="muted">MAHLIKA is an educational financial-media project. For information and education only; not investment advice.</p></main></body></html>"""
 class Handler(BaseHTTPRequestHandler):
     def send_page(self,message="",status=200):
