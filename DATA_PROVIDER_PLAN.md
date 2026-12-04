@@ -2,7 +2,11 @@
 
 This plan is informational only. The app must not provide trading signals, order entry, personalised investment advice or execution.
 
-## Foreign exchange reference rates — prepared candidate
+## Foreign exchange reference rates — integrated
+
+The dashboard now fetches and stores dated USD-base reference rates from Frankfurter v2. The app labels these reference rates and does not call them live broker quotes or executable prices.
+
+
 
 Provider: Frankfurter API  
 Documentation: https://frankfurter.dev/  
@@ -11,7 +15,11 @@ Authentication: no API key required according to provider documentation.
 Data character: reference rates from central banks and other official sources; not broker bid/ask prices and not a live dealing feed.  
 Implementation rule: cache results, show the observation date, base/quote currency and provider attribution. Never label a reference rate as an executable exchange rate.
 
-## US macroeconomic series — prepared candidate
+## US macroeconomic series — integrated
+
+The dashboard now fetches the latest selected monthly observations for the US unemployment rate and CPI-U from BLS API v1. It keeps observation periods, footnotes and provider attribution. This is US-only historical macro data, not real-time data.
+
+
 
 Provider: US Bureau of Labor Statistics Public Data API  
 Documentation: https://www.bls.gov/developers/  
