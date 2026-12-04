@@ -2,6 +2,7 @@
 import html, json, os, secrets, sqlite3, threading, time, urllib.parse, urllib.request, urllib.error, xml.etree.ElementTree as ET
 import market_data
 import economic_calendar
+import publisher
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -78,6 +79,21 @@ def db_connect():
       base TEXT NOT NULL, quote TEXT NOT NULL, label TEXT NOT NULL, asset_class TEXT NOT NULL,
       rate REAL NOT NULL, rate_date TEXT NOT NULL, provider TEXT NOT NULL,
       captured_at TEXT NOT NULL, PRIMARY KEY(base, quote, rate_date))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS crypto_market(
+      symbol TEXT PRIMARY KEY, base TEXT NOT NULL, quote TEXT NOT NULL, last_price REAL NOT NULL,
+      price_change_percent_24h REAL NOT NULL, high_price_24h REAL NOT NULL, low_price_24h REAL NOT NULL,
+      base_volume_24h REAL NOT NULL, quote_volume_24h REAL NOT NULL,
+      observed_at TEXT NOT NULL, provider TEXT NOT NULL, source_url TEXT NOT NULL, fetched_at TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS crypto_history(
+      symbol TEXT NOT NULL, observed_at TEXT NOT NULL, last_price REAL NOT NULL,
+      price_change_percent_24h REAL NOT NULL, provider TEXT NOT NULL,
+      PRIMARY KEY(symbol, observed_at))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS publishing_queue(
+      id INTEGER PRIMARY KEY, content_type TEXT NOT NULL, content_key TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL, caption TEXT NOT NULL, video_script TEXT NOT NULL,
+      source_urls_json TEXT NOT NULL, platforms_json TEXT NOT NULL, status TEXT NOT NULL,
+      created_at TEXT NOT NULL, media_path TEXT DEFAULT '', media_url TEXT DEFAULT '',
+      published_at TEXT DEFAULT '', last_error TEXT DEFAULT '')""")
     db.execute("""CREATE TABLE IF NOT EXISTS macro_indicators(
       series_id TEXT PRIMARY KEY, label TEXT NOT NULL, unit TEXT NOT NULL, value REAL NOT NULL,
       period TEXT NOT NULL, observation_year INTEGER NOT NULL, observation_period TEXT NOT NULL,
@@ -276,6 +292,104 @@ def _table_is_due(table, refresh_hours):
     except (TypeError,ValueError):
         return True
 
+def refresh_crypto_market_data(force=False):
+    """Refresh exchange-specific public Spot tickers; no account or trading credentials."""
+    latest=rows("SELECT MAX(fetched_at) AS latest FROM crypto_market")
+    stamp=latest[0]["latest"] if latest else None
+    refresh_minutes=max(1,int(C.get("crypto_refresh_minutes",15)))
+    due=True
+    if stamp and not force:
+        try:
+            previous=datetime.fromisoformat(stamp)
+            if previous.tzinfo is None: previous=previous.replace(tzinfo=timezone.utc)
+            due=(datetime.now(timezone.utc)-previous).total_seconds() >= refresh_minutes*60
+        except (TypeError,ValueError):
+            due=True
+    if not due:
+        return {"updated":0,"skipped":True,"errors":[]}
+    db=None
+    try:
+        records=market_data.fetch_crypto_spot_tickers()
+        captured=market_data.fetched_at()
+        db=db_connect()
+        for item in records:
+            db.execute("""INSERT INTO crypto_market(symbol,base,quote,last_price,price_change_percent_24h,
+              high_price_24h,low_price_24h,base_volume_24h,quote_volume_24h,observed_at,provider,source_url,fetched_at)
+              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(symbol) DO UPDATE SET
+              last_price=excluded.last_price,price_change_percent_24h=excluded.price_change_percent_24h,
+              high_price_24h=excluded.high_price_24h,low_price_24h=excluded.low_price_24h,
+              base_volume_24h=excluded.base_volume_24h,quote_volume_24h=excluded.quote_volume_24h,
+              observed_at=excluded.observed_at,provider=excluded.provider,source_url=excluded.source_url,
+              fetched_at=excluded.fetched_at""",
+              (item["symbol"],item["base"],item["quote"],item["last_price"],item["price_change_percent_24h"],
+               item["high_price_24h"],item["low_price_24h"],item["base_volume_24h"],item["quote_volume_24h"],
+               item["observed_at"],item["provider"],item["source_url"],captured))
+            db.execute("""INSERT OR IGNORE INTO crypto_history(symbol,observed_at,last_price,price_change_percent_24h,provider)
+              VALUES(?,?,?,?,?)""",
+              (item["symbol"],item["observed_at"],item["last_price"],item["price_change_percent_24h"],item["provider"]))
+        db.commit()
+        event("INFO",f"Updated {len(records)} public Binance Spot crypto tickers.")
+        return {"updated":len(records),"skipped":False,"errors":[]}
+    except Exception as exc:
+        if db: db.rollback()
+        issue=str(exc)[:200]
+        event("ERROR","Crypto spot refresh failed: "+issue)
+        return {"updated":0,"skipped":False,"errors":[issue]}
+    finally:
+        if db: db.close()
+
+
+def _insert_publishing_package(package):
+    db=db_connect()
+    try:
+        cur=db.execute("""INSERT OR IGNORE INTO publishing_queue(
+          content_type,content_key,title,caption,video_script,source_urls_json,platforms_json,status,created_at)
+          VALUES(?,?,?,?,?,?,?,?,?)""",
+          (package["content_type"],package["content_key"],package["title"],package["caption"],
+           package["video_script"],json.dumps(package["source_urls"]),json.dumps(package["platforms"]),
+           package["status"],now()))
+        db.commit()
+        return cur.rowcount == 1
+    finally:
+        db.close()
+
+
+def prepare_publishing_queue():
+    """Prepare only attributed market briefs and conservative official-news candidates."""
+    created={"market_brief":0,"major_news":0}
+    # Price brief cadence is controlled independently from data collection.
+    interval=max(1,int(C.get("publisher",{}).get("market_brief_interval_hours",12)))
+    recent=rows("SELECT created_at FROM publishing_queue WHERE content_type='market_brief' ORDER BY id DESC LIMIT 1")
+    due=not recent
+    if recent:
+        try:
+            previous=datetime.fromisoformat(recent[0]["created_at"])
+            if previous.tzinfo is None: previous=previous.replace(tzinfo=timezone.utc)
+            due=(datetime.now(timezone.utc)-previous).total_seconds() >= interval*3600
+        except (TypeError,ValueError):
+            due=True
+    if due:
+        crypto=rows("SELECT * FROM crypto_market ORDER BY symbol")
+        fx=rows("SELECT * FROM fx_rates WHERE base='USD' ORDER BY quote")
+        if crypto or fx:
+            snapshot=max([str(x["observed_at"]) for x in crypto] +
+                         [str(x["rate_date"]) for x in fx], default=now())
+            package=publisher.build_market_brief([dict(x) for x in crypto],
+                                                  [dict(x) for x in fx], snapshot)
+            if _insert_publishing_package(package):
+                created["market_brief"]+=1
+    stories=rows("SELECT * FROM articles ORDER BY collected DESC LIMIT 60")
+    for story in stories:
+        item=dict(story)
+        if publisher.is_major_official_news(item):
+            package=publisher.build_major_news_package(item)
+            if _insert_publishing_package(package):
+                created["major_news"]+=1
+    if created["market_brief"] or created["major_news"]:
+        event("INFO",f"Prepared publishing queue: {created['market_brief']} market brief(s), {created['major_news']} major-news candidate(s). Nothing was published.")
+    return created
+
+
 def refresh_public_data(force=False):
     """Refresh free reference FX, selected official US macro series and the BLS calendar."""
     result={"fx":0,"assets":0,"macro":0,"calendar":0,"skipped":[],"errors":[]}
@@ -421,7 +535,16 @@ def page(message="", csrf_token=""):
     asset_sync=rows("SELECT MAX(fetched_at) AS updated FROM asset_rates")[0]["updated"]
     macro_sync=rows("SELECT MAX(fetched_at) AS updated FROM macro_indicators")[0]["updated"]
     calendar_sync=rows("SELECT MAX(fetched_at) AS updated FROM calendar_events")[0]["updated"]
+    crypto_rows=rows("SELECT * FROM crypto_market ORDER BY symbol")
+    publishing_rows=rows("SELECT * FROM publishing_queue ORDER BY id DESC LIMIT 20")
     fx_html="".join(f'<tr><td>{esc(x["base"]+"/"+x["quote"])}</td><td>{float(x["rate"]):,.5f}</td><td>{esc(x["rate_date"])}</td></tr>' for x in fx_rates)
+    crypto_html="".join(
+      f'<tr><td>{esc(x["symbol"])}</td><td>{float(x["last_price"]):,.6g} USDT</td>'
+      f'<td>{float(x["price_change_percent_24h"]):+.2f}%</td><td>{esc(x["observed_at"])}</td></tr>'
+      for x in crypto_rows)
+    queue_html="".join(
+      f'<tr><td>{esc(x["content_type"])}</td><td>{esc(x["title"])}</td><td>{esc(x["status"])}</td><td>{esc(x["created_at"])}</td></tr>'
+      for x in publishing_rows)
     asset_html="".join(
       f'<tr><td>{esc(x["label"])}</td><td>{esc(x["base"]+"/"+x["quote"])}</td>'
       f'<td>{float(x["rate"]):,.4f}</td><td>{esc("USD per troy ounce" if x["base"] in ("XAU","XAG") else "USD per unit")}</td>'
@@ -505,6 +628,8 @@ details{{border:1px solid #2a3038;border-radius:8px;padding:12px;margin:10px 0;b
 <p class="muted">GDELT is discovery, not verification. Review each original source. No trading execution is provided.</p></section>
 <section class="panel"><h2>News by topic</h2><p class="muted">Story volume by category. This is editorial activity, not market performance.</p>{chart_rows}</section>
 <section class="panel"><h2>Market reference charts</h2><p class="muted">Dated daily reference snapshots only; no intraday candles or broker-executable prices. History accumulates as successful refreshes arrive.</p>{market_charts_html}</section>
+<section class="panel"><h2>Crypto spot snapshot</h2><p class="muted">Binance Spot public market-data endpoint · 24-hour change · exchange-specific prices, not a market-wide composite.</p>
+<table><thead><tr><th>Pair</th><th>Last price</th><th>24h change</th><th>Observed at (UTC)</th></tr></thead><tbody>{crypto_html or '<tr><td colspan="4">Waiting for first scheduled crypto refresh.</td></tr>'}</tbody></table></section>
 <details><summary>Market data & economic calendar</summary>
 <form method="post" action="/market-refresh"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}"><button>Refresh public data</button></form>
 {sync_html}
@@ -520,6 +645,8 @@ details{{border:1px solid #2a3038;border-radius:8px;padding:12px;margin:10px 0;b
 <table><thead><tr><th>Publisher</th><th>Status</th><th>Last checked (UTC)</th><th>Last success (UTC)</th><th>Items</th><th>Latest item</th><th>Last issue</th></tr></thead>
 <tbody>{source_health_html or '<tr><td colspan="7">No RSS source checks yet. Collect latest news to initialize monitoring.</td></tr>'}</tbody></table></details>
 <details><summary>Recent system activity</summary><ul>{events_html or '<li>No activity logged yet.</li>'}</ul></details>
+<details><summary>Social publishing queue</summary><p class="muted">Content is prepared for Instagram and YouTube. Publishing is disabled until approved platform connections, media hosting and rendering are configured. Major-news candidates require editorial review.</p>
+<table><thead><tr><th>Type</th><th>Title</th><th>Status</th><th>Queued (UTC)</th></tr></thead><tbody>{queue_html or '<tr><td colspan="4">The queue will populate after market data and news sources are collected.</td></tr>'}</tbody></table></details>
 <details><summary>Editorial queue</summary>{draft_html or '<p class="muted">No drafts yet. Create a draft from a story below.</p>'}</details>
 <section><h2>Latest headlines</h2>{article_html or '<p class="muted">No stories collected yet. Select Collect latest news now.</p>'}</section>
 <details><summary>Manual controls</summary><p class="muted">Normally not needed. News and public reference data are scheduled automatically while this app is running.</p>
@@ -594,10 +721,28 @@ def scheduler():
             try:
                 refresh_public_data(force=False)
             except Exception as e: event("ERROR","Scheduled public-data refresh failed: "+str(e))
+        try:
+            refresh_crypto_market_data(force=False)
+            prepare_publishing_queue()
+        except Exception as e:
+            event("ERROR","Publishing preparation failed: "+str(e))
         time.sleep(max(5,int(C.get("refresh_minutes",30)))*60)
+
+def crypto_scheduler():
+    while True:
+        try:
+            refresh_crypto_market_data(force=False)
+            prepare_publishing_queue()
+        except Exception as e:
+            event("ERROR","Crypto/publishing schedule failed: "+str(e))
+        time.sleep(max(1,int(C.get("crypto_refresh_minutes",15)))*60)
+
 if __name__=="__main__":
     db_connect().close()
-    if C.get("auto_collect",True) or C.get("auto_refresh_public_data",True): threading.Thread(target=scheduler,daemon=True).start()
+    if C.get("auto_collect",True) or C.get("auto_refresh_public_data",True):
+        threading.Thread(target=scheduler,daemon=True).start()
+    if C.get("auto_crypto_refresh",True):
+        threading.Thread(target=crypto_scheduler,daemon=True).start()
     host,port=C.get("host","127.0.0.1"),int(C.get("port",8765))
     print(f"MAHLIKA running at http://{host}:{port} — Ctrl+C to stop")
     ThreadingHTTPServer((host,port),Handler).serve_forever()
