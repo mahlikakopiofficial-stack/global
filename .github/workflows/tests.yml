@@ -18,7 +18,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: \${{ matrix.python-version }}
+          python-version: ${{ matrix.python-version }}
       - name: Compile application and tests
         run: python -m compileall -q app.py market_data.py economic_calendar.py tests
       - name: Run unit and integration tests
