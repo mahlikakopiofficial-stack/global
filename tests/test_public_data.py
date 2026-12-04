@@ -24,6 +24,17 @@ class PublicDataIntegrationTests(unittest.TestCase):
             "source_url": "https://example.com/fx", "data_type": "reference",
         }]
 
+    def fake_assets(self):
+        return {
+            "records": [{
+                "base": "XAU", "quote": "USD", "rate": 3900.0,
+                "rate_date": "2026-12-03", "provider": "Test Frankfurter",
+                "source_url": "https://example.com/assets", "data_type": "asset_reference",
+                "asset_label": "Gold (per troy ounce)", "asset_class": "Precious metal",
+            }],
+            "errors": ["BTC: not supported by this fixture"],
+        }
+
     def fake_macro(self):
         return [{
             "series_id": "LNS14000000", "label": "US unemployment rate",
@@ -47,15 +58,18 @@ class PublicDataIntegrationTests(unittest.TestCase):
 
     def test_refresh_persists_all_public_data_categories(self):
         with patch.object(app.market_data, "fetch_fx_rates", side_effect=self.fake_fx), \
+             patch.object(app.market_data, "fetch_asset_reference_rates", side_effect=self.fake_assets), \
              patch.object(app.market_data, "fetch_bls_indicators", side_effect=self.fake_macro), \
              patch.object(app.economic_calendar, "fetch_bls_calendar", side_effect=self.fake_calendar):
             result = app.refresh_public_data(force=True)
 
         self.assertEqual(result["fx"], 1)
+        self.assertEqual(result["assets"], 1)
         self.assertEqual(result["macro"], 1)
         self.assertEqual(result["calendar"], 1)
         self.assertEqual(result["errors"], [])
         self.assertEqual(app.rows("SELECT quote FROM fx_rates")[0]["quote"], "KWD")
+        self.assertEqual(app.rows("SELECT base FROM asset_rates")[0]["base"], "XAU")
         self.assertEqual(app.rows("SELECT value FROM macro_indicators")[0]["value"], 4.1)
         self.assertEqual(app.rows("SELECT status FROM calendar_events")[0]["status"], "CONFIRMED")
 
@@ -100,6 +114,7 @@ class PublicDataIntegrationTests(unittest.TestCase):
 
     def test_force_refresh_does_not_bypass_bls_daily_cooldown(self):
         with patch.object(app.market_data, "fetch_fx_rates", side_effect=self.fake_fx) as fx, \
+             patch.object(app.market_data, "fetch_asset_reference_rates", side_effect=self.fake_assets) as assets, \
              patch.object(app.market_data, "fetch_bls_indicators", side_effect=self.fake_macro) as macro, \
              patch.object(app.economic_calendar, "fetch_bls_calendar", side_effect=self.fake_calendar) as calendar:
             app.refresh_public_data(force=True)
@@ -107,8 +122,21 @@ class PublicDataIntegrationTests(unittest.TestCase):
 
         self.assertEqual(macro.call_count, 1)
         self.assertEqual(fx.call_count, 2)
+        self.assertEqual(assets.call_count, 2)
         self.assertEqual(calendar.call_count, 2)
         self.assertIn("macro", second["skipped"])
+
+    def test_dashboard_displays_asset_reference_data_separately(self):
+        with patch.object(app.market_data, "fetch_fx_rates", side_effect=self.fake_fx), \
+             patch.object(app.market_data, "fetch_asset_reference_rates", side_effect=self.fake_assets), \
+             patch.object(app.market_data, "fetch_bls_indicators", side_effect=self.fake_macro), \
+             patch.object(app.economic_calendar, "fetch_bls_calendar", side_effect=self.fake_calendar):
+            app.refresh_public_data(force=True)
+        page = app.page("test message", "csrf")
+        self.assertIn("Selected metal and digital-asset reference rates", page)
+        self.assertIn("Gold (per troy ounce)", page)
+        self.assertIn("USD per troy ounce", page)
+        self.assertIn("not live exchange quotes", page)
 
     def test_dashboard_labels_reference_data_and_us_calendar(self):
         with patch.object(app.market_data, "fetch_fx_rates", side_effect=self.fake_fx), \
