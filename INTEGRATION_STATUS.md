@@ -1,25 +1,29 @@
-# Integration status and prerequisites
+# Platform integration status
+
+## Instagram
+Status: content preparation is implemented; live publishing is NOT connected.
+
+- The supported route is the official Instagram Platform API for a Professional account (Creator or Business), not a personal account.
+- Instagram Login currently documents the `instagram_business_basic` and `instagram_business_content_publish` permissions.
+- Publishing Reels requires a supported video and a publicly accessible media URL while Meta fetches it.
+- Account conversion alone does not provide API credentials or guarantee access. App registration, permissions, platform requirements, and any applicable review or publishing authorization must be completed.
+- Teen Account protections and account-age requirements still apply. If a change to account privacy or visibility needs parent/guardian approval, use the platform's official supervision flow. Do not bypass age checks or set an inaccurate birthday.
+
+Official docs: https://developers.facebook.com/documentation/instagram-platform/content-publishing
 
 ## YouTube
+Status: content preparation is implemented; live upload is NOT connected.
 
-Status: planned, not connected. Before enabling an adapter, the eligible channel owner must set up a Google Cloud project, enable YouTube Data API, configure OAuth consent/client, authorise the intended channel and complete a supervised test upload. API quota and policy can change. Never put OAuth client secrets or refresh tokens in GitHub. Official docs: https://developers.google.com/youtube/v3/guides/uploading_a_video and https://developers.google.com/identity/protocols/oauth2
+- Intended format: vertical educational Shorts.
+- Upload uses YouTube Data API v3 `videos.insert` and OAuth 2.0 with the `youtube.upload` scope.
+- First validation should upload privately or unlisted to the intended channel.
+- A Google Cloud project, enabled YouTube Data API, OAuth client, authorized channel owner, and policy/quota checks are required.
+- If a supervised account or age restriction prevents the required authorization, do not bypass it; have an eligible parent/guardian or account owner review the permitted route.
 
-## Telegram
+Official docs: https://developers.google.com/youtube/data/guides/uploading_a_video
 
-Status: not connected. Requires an eligible account owner to create/manage a bot and grant posting permission in the intended channel. Store the bot token locally, never in GitHub or chat. Official docs: https://core.telegram.org/bots/api
-
-## Instagram / Facebook
-
-Status: not connected. Publishing depends on account type, linked assets, app setup, permissions and review. Official docs: https://developers.facebook.com/docs/instagram-platform/ and https://developers.facebook.com/docs/graph-api/
-
-## X
-
-Status: not connected. API access, pricing, permissions and quotas are subject to X developer policies; do not assume automated posting is available on a free tier. Official docs: https://developer.x.com/en/docs
-
-## TikTok
-
-Status: not connected. Posting requires app registration, review and relevant Content Posting API permissions. Official docs: https://developers.tiktok.com/products/content-posting-api/
+## Media hosting
+Instagram's publishing API fetches media from a publicly accessible URL. The current MAHLIKA local server binds only to 127.0.0.1 and cannot serve that role. A separate, approved public media host is still needed. Do not expose the local dashboard to the public internet and do not reuse another project’s hosting without explicit approval.
 
 ## Global integration rule
-
-No credential is requested in chat. No credential is committed to GitHub. No platform is enabled by changing a boolean alone. Each adapter must implement authentication, dry-run, explicit human approval, duplicate prevention, bounded retries, result logging and a private test. Follow platform terms and account age/eligibility rules.
+No credential is requested in chat. No credential is committed to GitHub. No platform is enabled by changing a boolean alone. Each adapter must implement OAuth/authentication, private dry-run, explicit account authorization, duplicate prevention, bounded retries, rate/quota limits, result logging, and a private test. Follow platform terms and account age/eligibility rules.
