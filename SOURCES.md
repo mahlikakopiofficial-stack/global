@@ -9,6 +9,7 @@ This register separates confirmed official feeds from discovery-only sources. A 
 | Federal Reserve Board | https://www.federalreserve.gov/feeds/press_all.xml | https://www.federalreserve.gov/feeds/feeds.htm | US central-bank press releases |
 | European Central Bank | https://www.ecb.europa.eu/rss/press.html | https://www.ecb.europa.eu/home/html/rss.en.html | ECB releases, speeches and interviews |
 | Bank of England | https://www.bankofengland.co.uk/rss/news | https://www.bankofengland.co.uk/news | UK central-bank news |
+| US Bureau of Labor Statistics | https://www.bls.gov/schedule/news_release/bls.ics | https://www.bls.gov/schedule/ | US scheduled economic releases (iCalendar) |
 
 Official directories are linked so maintainers can verify endpoints if providers change them. The ECB and Federal Reserve publish official RSS directories.
 
