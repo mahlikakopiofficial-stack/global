@@ -13,7 +13,7 @@ This repository is the working source for the free-first MAHLIKA local editorial
 - Python standard-library application; no pip packages or paid API key required.
 - Local dashboard at http://127.0.0.1:8765.
 - GDELT headline discovery across global finance, crypto, forex, stocks, commodities and central-bank topics.
-- Public RSS discovery feeds for selected central-bank sources.
+- Nine official RSS feeds covering central banks, US statistical releases, US energy releases and BIS publications.
 - URL deduplication and local SQLite storage.
 - Automatic news collection every 30 minutes while the app is running.
 - Dated USD-base FX reference rates from Frankfurter v2 (not live broker quotes).
@@ -23,7 +23,7 @@ This repository is the working source for the free-first MAHLIKA local editorial
 - Editorial workflow: draft, review, approved, rejected.
 - Local-only default binding and Git-ignored database.
 - Editorial, security and publishing setup documentation.
-- Unit tests for core URL, duplicate and draft behavior.
+- Automated parser, database, request-security and integration tests across Python 3.10–3.13.
 
 ### Not yet connected / not to be represented as complete
 - YouTube, Instagram, Facebook, X, TikTok or Telegram publishing.
