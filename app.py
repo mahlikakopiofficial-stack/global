@@ -382,11 +382,25 @@ def page(message="", csrf_token=""):
       f'<td>{esc(x["rate_date"])}</td></tr>' for x in asset_rates)
     macro_html="".join(f'<tr><td>{esc(x["label"])}</td><td>{float(x["value"]):,.3f} {esc(x["unit"])}</td><td>{esc(x["period"])}</td><td>{esc(x["footnote"] or "—")}</td></tr>' for x in macro_rows)
     calendar_html="".join(f'<tr><td>{esc(x["start_local"])}</td><td>{esc(x["timezone"])}</td><td><a href="{esc(x["event_url"])}" target="_blank" rel="noopener noreferrer">{esc(x["summary"])}</a></td><td>{esc(x["classification"])}</td><td>{esc(x["status"])}</td></tr>' for x in calendar_rows)
-    source_health_html="".join(
-      f'<tr><td>{esc(x["name"])}<br><small><a href="{esc(x["url"])}" target="_blank" rel="noopener noreferrer">Open feed</a></small></td>'
-      f'<td>{esc(x["status"])}</td><td>{esc(x["last_checked"])}</td>'
-      f'<td>{esc(x["last_success"] or "not yet")}</td><td>{int(x["item_count"])}</td>'
-      f'<td>{esc(x["error"] or "—")}</td></tr>' for x in source_health)
+    source_health_html=""
+    for source_row in source_health:
+        source_status=source_row["status"]
+        try:
+            checked=datetime.fromisoformat(source_row["last_checked"])
+            if checked.tzinfo is None: checked=checked.replace(tzinfo=timezone.utc)
+            stale_after=max(60,int(C.get("refresh_minutes",30))*3)
+            if source_status=="OK" and (datetime.now(timezone.utc)-checked).total_seconds()>stale_after*60:
+                source_status="STALE"
+        except (TypeError,ValueError):
+            source_status="STALE"
+        latest_item=source_row["latest_title"] or "—"
+        if source_row["latest_published"]:
+            latest_item += " · "+source_row["latest_published"]
+        source_health_html += (
+          f'<tr><td>{esc(source_row["name"])}<br><small><a href="{esc(source_row["url"])}" target="_blank" rel="noopener noreferrer">Open feed</a></small></td>'
+          f'<td>{esc(source_status)}</td><td>{esc(source_row["last_checked"])}</td>'
+          f'<td>{esc(source_row["last_success"] or "not yet")}</td><td>{int(source_row["item_count"])}</td>'
+          f'<td>{esc(latest_item)}</td><td>{esc(source_row["error"] or "—")}</td></tr>')
     events_html="".join(f'<li><small>{esc(x["created"])} · {esc(x["level"])}</small> {esc(x["message"])}</li>' for x in recent_events)
     sync_html=(f'<p class="muted">Last retrieved (UTC) — FX: {esc(fx_sync or "not yet loaded")} · Metal/crypto references: {esc(asset_sync or "not yet loaded")} · US macro: {esc(macro_sync or "not yet loaded")} · BLS calendar: {esc(calendar_sync or "not yet loaded")}</p>')
     counts={s:sum(1 for d in drafts if d["status"]==s) for s in ("draft","review","approved","rejected")}
@@ -433,9 +447,9 @@ small,.muted{{color:#b9b2a5}}article h3{{font-size:17px}}.notice{{color:#f3d58d}
 <table><thead><tr><th>Scheduled time</th><th>Timezone</th><th>Release</th><th>Class</th><th>Status</th></tr></thead><tbody>{calendar_html or '<tr><td colspan="5">No upcoming BLS events loaded yet. Use Refresh public data.</td></tr>'}</tbody></table>
 <p class="muted">US Bureau of Labor Statistics schedule: <a href="https://www.bls.gov/schedule/" target="_blank" rel="noopener noreferrer">official source</a>. Event times may be revised by the publisher.</p>
 <p class="muted">Values retain provider observation periods. Reference rates and historical macro observations must not be described as real-time market prices.</p></section>
-<section class="panel"><h2>RSS source health</h2><p class="muted">Each configured RSS/Atom source reports its most recent poll, last successful poll and item count. An error does not erase the last successful timestamp. Run “Collect latest news now” to check sources again.</p>
-<table><thead><tr><th>Publisher</th><th>Status</th><th>Last checked (UTC)</th><th>Last success (UTC)</th><th>Items</th><th>Last issue</th></tr></thead>
-<tbody>{source_health_html or '<tr><td colspan="6">No RSS source checks yet. Collect latest news to initialize monitoring.</td></tr>'}</tbody></table></section>
+<section class="panel"><h2>RSS source health</h2><p class="muted">Each configured RSS/Atom source reports its most recent poll, last successful poll, item count and latest headline. Failures are shown as ERROR; a healthy source becomes STALE if it has not been checked for three collection intervals (minimum one hour). An error does not erase the last successful timestamp.</p>
+<table><thead><tr><th>Publisher</th><th>Status</th><th>Last checked (UTC)</th><th>Last success (UTC)</th><th>Items</th><th>Latest item</th><th>Last issue</th></tr></thead>
+<tbody>{source_health_html or '<tr><td colspan="7">No RSS source checks yet. Collect latest news to initialize monitoring.</td></tr>'}</tbody></table></section>
 <section class="panel"><h2>Recent system activity</h2><ul>{events_html or '<li>No activity logged yet.</li>'}</ul></section>
 <section><h2>Editorial queue</h2>{draft_html or '<p class="muted">No drafts yet. Create a draft from a story below.</p>'}</section>
 <section><h2>Latest source discoveries</h2>{article_html or '<p class="muted">No stories collected yet. Select Collect latest news now.</p>'}</section>
