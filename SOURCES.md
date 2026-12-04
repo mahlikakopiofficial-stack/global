@@ -15,9 +15,14 @@ This register separates confirmed official feeds from discovery-only sources. A 
 | US Energy Information Administration — Today in Energy | https://www.eia.gov/rss/todayinenergy.xml | https://www.eia.gov/tools/rssfeeds/ | Energy market analysis and data context |
 | US Energy Information Administration — Press releases | https://www.eia.gov/rss/press_rss.xml | https://www.eia.gov/tools/rssfeeds/ | Official US energy releases |
 | Bank for International Settlements | https://www.bis.org/doclist/all_pressrels.rss | https://www.bis.org/rss | International central-bank and financial-system releases |
+| Bank of Japan — What's New | https://www.boj.or.jp/en/rss/whatsnew.xml | https://www.boj.or.jp/en/tips.htm | Japan central-bank website updates (official RSS documented by BOJ) |
+| Reserve Bank of Australia — Media Releases | https://www.rba.gov.au/rss/rss-cb-media-releases.xml | https://www.rba.gov.au/rss/ | Australia central-bank media releases |
+| Bank of Canada — Press Releases | https://www.bankofcanada.ca/content_type/press-releases/feed/ | https://www.bankofcanada.ca/rss-feeds/ | Canada central-bank press releases |
+| US Securities and Exchange Commission — Press Releases | https://www.sec.gov/rss/news/press.xml | https://www.sec.gov/files/about/secrss.shtml | US securities regulator press releases |
+| Eurostat — Economy and Finance News Releases | https://ec.europa.eu/eurostat/en/search?_estatsearchportlet_WAR_estatsearchportlet_collection=CAT_PREREL&_estatsearchportlet_WAR_estatsearchportlet_theme=PER_ECOFIN&p_p_id=estatsearchportlet_WAR_estatsearchportlet&p_p_lifecycle=2&p_p_mode=view&p_p_resource_id=atom&p_p_state=maximized | https://ec.europa.eu/eurostat/web/rss/ | Euro area / EU economic and financial statistical news releases (Atom) |
 | US Bureau of Labor Statistics — Release calendar | https://www.bls.gov/schedule/news_release/bls.ics | https://www.bls.gov/schedule/ | US scheduled economic releases (iCalendar) |
 
-Official provider pages are linked so maintainers can verify endpoints if providers change them. The Federal Reserve, BLS, EIA and BIS publish official feed directories or feed documentation.
+Official provider pages are linked so maintainers can verify endpoints if providers change them. The Bank of Japan, Reserve Bank of Australia, Bank of Canada, SEC and Eurostat document or link the active feed endpoints on their own websites. The app records each RSS/Atom source's last checked time, last successful poll, result count and latest issue in the local source-health panel. An endpoint listed here is not guaranteed to be available on every poll; its live status is shown by the app.
 
 ## Additional official discovery directories (not yet polled)
 
