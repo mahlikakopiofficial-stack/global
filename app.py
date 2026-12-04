@@ -263,6 +263,8 @@ def refresh_public_data(force=False):
             if name=="assets":
                 records=payload.get("records",[])
                 result["errors"].extend("Asset reference: "+str(issue)[:180] for issue in payload.get("errors",[]))
+                for issue in payload.get("errors",[]):
+                    event("WARN","Asset reference unavailable: "+str(issue)[:300])
                 if not records:
                     raise ValueError("No supported asset reference records were returned.")
             else:
