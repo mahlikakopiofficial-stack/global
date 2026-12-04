@@ -15,7 +15,10 @@ This repository is the working source for the free-first MAHLIKA local editorial
 - GDELT headline discovery across global finance, crypto, forex, stocks, commodities and central-bank topics.
 - Public RSS discovery feeds for selected central-bank sources.
 - URL deduplication and local SQLite storage.
-- Automatic collection every 30 minutes while the app is running.
+- Automatic news collection every 30 minutes while the app is running.
+- Dated USD-base FX reference rates from Frankfurter v2 (not live broker quotes).
+- Selected US CPI and unemployment observations from the public BLS API.
+- Upcoming US BLS economic release events from its official iCalendar feed.
 - Editable editorial drafts with source attribution and an educational disclaimer.
 - Editorial workflow: draft, review, approved, rejected.
 - Local-only default binding and Git-ignored database.
@@ -26,7 +29,8 @@ This repository is the working source for the free-first MAHLIKA local editorial
 - YouTube, Instagram, Facebook, X, TikTok or Telegram publishing.
 - Social account OAuth, app review, tokens or channel permissions.
 - Automated AI writing or fact verification.
-- Live stock, forex, crypto or commodity prices.
+- Live broker/exchange quotes across global stocks, forex, crypto or commodities.
+- A comprehensive global economic calendar (the current calendar integration is US BLS only).
 - A hosted public website or cloud scheduler.
 - Performance analytics from social accounts.
 
@@ -40,6 +44,7 @@ Publishing is intentionally disabled. A social integration needs the user's acco
 4. Double-click `START_MAHLIKA.bat`.
 5. Open http://127.0.0.1:8765 in the same computer's browser.
 6. Select **Collect latest news now** or let the scheduled collector run.
+7. Select **Refresh public data** to load reference FX rates, selected US macro indicators and the US BLS release calendar. Public data refreshes automatically on its configured cadence while the app is running.
 
 The computer must remain on and the application must remain open for local scheduled collection. Closing the terminal stops it.
 
@@ -52,7 +57,9 @@ python -m unittest discover -s tests -v
 ```
 
 ## Files
-- `app.py` — local dashboard, GDELT/RSS collectors, SQLite database and editorial queue.
+- `app.py` — local dashboard, GDELT/RSS collectors, SQLite database, public data panels and editorial queue.
+- `market_data.py` — Frankfurter FX reference rates and selected BLS historical indicators.
+- `economic_calendar.py` — official BLS iCalendar parser and feed adapter.
 - `config.json` — collection schedule and public source configuration.
 - `tests/` — automated core tests.
 - `EDITORIAL_STANDARDS.md` — editorial and financial-content rules.
