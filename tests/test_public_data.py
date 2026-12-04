@@ -72,6 +72,8 @@ class PublicDataIntegrationTests(unittest.TestCase):
         self.assertEqual(app.rows("SELECT base FROM asset_rates")[0]["base"], "XAU")
         self.assertEqual(app.rows("SELECT value FROM macro_indicators")[0]["value"], 4.1)
         self.assertEqual(app.rows("SELECT status FROM calendar_events")[0]["status"], "CONFIRMED")
+        self.assertEqual(app.rows("SELECT quote FROM market_history WHERE base='USD'")[0]["quote"], "KWD")
+        self.assertEqual(app.rows("SELECT label FROM market_history WHERE base='XAU'")[0]["label"], "Gold (per troy ounce)")
 
     def test_migrates_legacy_calendar_database(self):
         legacy_path = os.path.join(self.temp.name, "legacy.db")
@@ -150,6 +152,30 @@ class PublicDataIntegrationTests(unittest.TestCase):
         self.assertIn("US economic release calendar", page)
         self.assertIn("PFEI", page)
         self.assertIn("2099-01-01", page)
+
+
+    def test_dashboard_auto_refreshes_and_renders_dated_reference_chart(self):
+        db = app.db_connect()
+        app.save_article(db, "https://example.com/bitcoin", "Bitcoin market overview",
+                         "Example publisher", "2026-12-04", "Crypto")
+        db.execute("""INSERT INTO market_history(base,quote,label,asset_class,rate,rate_date,provider,captured_at)
+                      VALUES(?,?,?,?,?,?,?,?)""",
+                   ("BTC", "USD", "Bitcoin", "Digital asset", 90000.0,
+                    "2026-12-02", "Test provider", "2026-12-02T00:00:00+00:00"))
+        db.execute("""INSERT INTO market_history(base,quote,label,asset_class,rate,rate_date,provider,captured_at)
+                      VALUES(?,?,?,?,?,?,?,?)""",
+                   ("BTC", "USD", "Bitcoin", "Digital asset", 91000.0,
+                    "2026-12-03", "Test provider", "2026-12-03T00:00:00+00:00"))
+        db.commit()
+        db.close()
+
+        page = app.page()
+        self.assertIn('http-equiv="refresh" content="60"', page)
+        self.assertIn("News by topic", page)
+        self.assertIn("Market reference charts", page)
+        self.assertIn("Bitcoin / USD", page)
+        self.assertIn("<polyline", page)
+        self.assertIn("Latest headlines", page)
 
 
 if __name__ == "__main__":
