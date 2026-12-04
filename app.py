@@ -29,7 +29,12 @@ DEFAULT = {
         {"name": "BLS Employment Situation", "url": "https://blsmon1.bls.gov/feed/empsit.rss", "category": "Economic Data"},
         {"name": "EIA Today in Energy", "url": "https://www.eia.gov/rss/todayinenergy.xml", "category": "Energy and Commodities"},
         {"name": "EIA Press Releases", "url": "https://www.eia.gov/rss/press_rss.xml", "category": "Energy and Commodities"},
-        {"name": "Bank for International Settlements", "url": "https://www.bis.org/doclist/all_pressrels.rss", "category": "Central Banks"}
+        {"name": "Bank for International Settlements", "url": "https://www.bis.org/doclist/all_pressrels.rss", "category": "Central Banks"},
+        {"name": "Bank of Japan — What's New", "url": "https://www.boj.or.jp/en/rss/whatsnew.xml", "category": "Central Banks"},
+        {"name": "Reserve Bank of Australia — Media Releases", "url": "https://www.rba.gov.au/rss/rss-cb-media-releases.xml", "category": "Central Banks"},
+        {"name": "Bank of Canada — Press Releases", "url": "https://www.bankofcanada.ca/content_type/press-releases/feed/", "category": "Central Banks"},
+        {"name": "US Securities and Exchange Commission — Press Releases", "url": "https://www.sec.gov/rss/news/press.xml", "category": "Regulation and Markets"},
+        {"name": "Eurostat — Economy and Finance News Releases", "url": "https://ec.europa.eu/eurostat/en/search?_estatsearchportlet_WAR_estatsearchportlet_collection=CAT_PREREL&_estatsearchportlet_WAR_estatsearchportlet_theme=PER_ECOFIN&p_p_id=estatsearchportlet_WAR_estatsearchportlet&p_p_lifecycle=2&p_p_mode=view&p_p_resource_id=atom&p_p_state=maximized", "category": "Economic Data"}
     ]
 }
 def load_config():
@@ -55,6 +60,11 @@ def db_connect():
       FOREIGN KEY(article_id) REFERENCES articles(id))""")
     db.execute("""CREATE TABLE IF NOT EXISTS events(
       id INTEGER PRIMARY KEY, created TEXT NOT NULL, level TEXT NOT NULL, message TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS source_health(
+      name TEXT PRIMARY KEY, url TEXT NOT NULL, category TEXT NOT NULL DEFAULT '',
+      last_checked TEXT NOT NULL, last_success TEXT DEFAULT '', latest_published TEXT DEFAULT '',
+      latest_title TEXT DEFAULT '', item_count INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL, error TEXT DEFAULT '')""")
     db.execute("""CREATE TABLE IF NOT EXISTS fx_rates(
       base TEXT NOT NULL, quote TEXT NOT NULL, rate REAL NOT NULL, rate_date TEXT NOT NULL,
       provider TEXT NOT NULL, source_url TEXT NOT NULL, data_type TEXT NOT NULL,
@@ -153,16 +163,37 @@ def parse_rss(xml_text, feed):
         })
     return parsed
 
+def record_source_health(db, feed, status, item_count=0, latest=None, error=""):
+    """Persist the last poll result while retaining the last successful check on failures."""
+    latest = latest or {}
+    stamp = now()
+    success = stamp if status == "OK" else None
+    db.execute("""INSERT INTO source_health(name,url,category,last_checked,last_success,latest_published,
+      latest_title,item_count,status,error) VALUES(?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(name) DO UPDATE SET
+      url=excluded.url, category=excluded.category, last_checked=excluded.last_checked,
+      last_success=COALESCE(excluded.last_success,source_health.last_success),
+      latest_published=CASE WHEN excluded.status='OK' THEN excluded.latest_published ELSE source_health.latest_published END,
+      latest_title=CASE WHEN excluded.status='OK' THEN excluded.latest_title ELSE source_health.latest_title END,
+      item_count=excluded.item_count, status=excluded.status, error=excluded.error""",
+      (feed.get("name","RSS"),feed.get("url",""),feed.get("category",""),stamp,success,
+       latest.get("published",""),latest.get("title",""),int(item_count),status,str(error)[:300]))
+
+
 def collect_rss(db):
     added=0; errors=[]
     for feed in C.get("rss_feeds",[]):
         try:
             xml_text=http_get(feed["url"],"application/rss+xml, application/atom+xml, application/xml")
-            for item in parse_rss(xml_text,feed):
+            items=parse_rss(xml_text,feed)
+            for item in items:
                 added += save_article(db,item["url"],item["title"],item["source"],
                                       item["published"],item["category"],item["summary"])
+            record_source_health(db,feed,"OK",len(items),items[0] if items else {})
         except Exception as e:
-            errors.append(str(feed.get("name","RSS"))+": "+str(e)[:180])
+            message=str(e)[:180]
+            errors.append(str(feed.get("name","RSS"))+": "+message)
+            record_source_health(db,feed,"ERROR",0,error=message)
     return added,errors
 def collect():
     db=db_connect()
@@ -344,6 +375,7 @@ def page(message="", csrf_token=""):
     macro_rows=rows("SELECT * FROM macro_indicators ORDER BY label")
     calendar_rows=rows("SELECT * FROM calendar_events WHERE start_utc >= ? ORDER BY start_utc LIMIT 30",(now(),))
     recent_events=rows("SELECT * FROM events ORDER BY id DESC LIMIT 5")
+    source_health=rows("SELECT * FROM source_health ORDER BY name")
     fx_sync=rows("SELECT MAX(fetched_at) AS updated FROM fx_rates")[0]["updated"]
     asset_sync=rows("SELECT MAX(fetched_at) AS updated FROM asset_rates")[0]["updated"]
     macro_sync=rows("SELECT MAX(fetched_at) AS updated FROM macro_indicators")[0]["updated"]
@@ -355,6 +387,25 @@ def page(message="", csrf_token=""):
       f'<td>{esc(x["rate_date"])}</td></tr>' for x in asset_rates)
     macro_html="".join(f'<tr><td>{esc(x["label"])}</td><td>{float(x["value"]):,.3f} {esc(x["unit"])}</td><td>{esc(x["period"])}</td><td>{esc(x["footnote"] or "—")}</td></tr>' for x in macro_rows)
     calendar_html="".join(f'<tr><td>{esc(x["start_local"])}</td><td>{esc(x["timezone"])}</td><td><a href="{esc(x["event_url"])}" target="_blank" rel="noopener noreferrer">{esc(x["summary"])}</a></td><td>{esc(x["classification"])}</td><td>{esc(x["status"])}</td></tr>' for x in calendar_rows)
+    source_health_html=""
+    for source_row in source_health:
+        source_status=source_row["status"]
+        try:
+            checked=datetime.fromisoformat(source_row["last_checked"])
+            if checked.tzinfo is None: checked=checked.replace(tzinfo=timezone.utc)
+            stale_after=max(60,int(C.get("refresh_minutes",30))*3)
+            if source_status=="OK" and (datetime.now(timezone.utc)-checked).total_seconds()>stale_after*60:
+                source_status="STALE"
+        except (TypeError,ValueError):
+            source_status="STALE"
+        latest_item=source_row["latest_title"] or "—"
+        if source_row["latest_published"]:
+            latest_item += " · "+source_row["latest_published"]
+        source_health_html += (
+          f'<tr><td>{esc(source_row["name"])}<br><small><a href="{esc(source_row["url"])}" target="_blank" rel="noopener noreferrer">Open feed</a></small></td>'
+          f'<td>{esc(source_status)}</td><td>{esc(source_row["last_checked"])}</td>'
+          f'<td>{esc(source_row["last_success"] or "not yet")}</td><td>{int(source_row["item_count"])}</td>'
+          f'<td>{esc(latest_item)}</td><td>{esc(source_row["error"] or "—")}</td></tr>')
     events_html="".join(f'<li><small>{esc(x["created"])} · {esc(x["level"])}</small> {esc(x["message"])}</li>' for x in recent_events)
     sync_html=(f'<p class="muted">Last retrieved (UTC) — FX: {esc(fx_sync or "not yet loaded")} · Metal/crypto references: {esc(asset_sync or "not yet loaded")} · US macro: {esc(macro_sync or "not yet loaded")} · BLS calendar: {esc(calendar_sync or "not yet loaded")}</p>')
     counts={s:sum(1 for d in drafts if d["status"]==s) for s in ("draft","review","approved","rejected")}
@@ -401,6 +452,9 @@ small,.muted{{color:#b9b2a5}}article h3{{font-size:17px}}.notice{{color:#f3d58d}
 <table><thead><tr><th>Scheduled time</th><th>Timezone</th><th>Release</th><th>Class</th><th>Status</th></tr></thead><tbody>{calendar_html or '<tr><td colspan="5">No upcoming BLS events loaded yet. Use Refresh public data.</td></tr>'}</tbody></table>
 <p class="muted">US Bureau of Labor Statistics schedule: <a href="https://www.bls.gov/schedule/" target="_blank" rel="noopener noreferrer">official source</a>. Event times may be revised by the publisher.</p>
 <p class="muted">Values retain provider observation periods. Reference rates and historical macro observations must not be described as real-time market prices.</p></section>
+<section class="panel"><h2>RSS source health</h2><p class="muted">Each configured RSS/Atom source reports its most recent poll, last successful poll, item count and latest headline. Failures are shown as ERROR; a healthy source becomes STALE if it has not been checked for three collection intervals (minimum one hour). An error does not erase the last successful timestamp.</p>
+<table><thead><tr><th>Publisher</th><th>Status</th><th>Last checked (UTC)</th><th>Last success (UTC)</th><th>Items</th><th>Latest item</th><th>Last issue</th></tr></thead>
+<tbody>{source_health_html or '<tr><td colspan="7">No RSS source checks yet. Collect latest news to initialize monitoring.</td></tr>'}</tbody></table></section>
 <section class="panel"><h2>Recent system activity</h2><ul>{events_html or '<li>No activity logged yet.</li>'}</ul></section>
 <section><h2>Editorial queue</h2>{draft_html or '<p class="muted">No drafts yet. Create a draft from a story below.</p>'}</section>
 <section><h2>Latest source discoveries</h2>{article_html or '<p class="muted">No stories collected yet. Select Collect latest news now.</p>'}</section>
