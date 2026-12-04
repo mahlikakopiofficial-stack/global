@@ -29,7 +29,12 @@ DEFAULT = {
         {"name": "BLS Employment Situation", "url": "https://blsmon1.bls.gov/feed/empsit.rss", "category": "Economic Data"},
         {"name": "EIA Today in Energy", "url": "https://www.eia.gov/rss/todayinenergy.xml", "category": "Energy and Commodities"},
         {"name": "EIA Press Releases", "url": "https://www.eia.gov/rss/press_rss.xml", "category": "Energy and Commodities"},
-        {"name": "Bank for International Settlements", "url": "https://www.bis.org/doclist/all_pressrels.rss", "category": "Central Banks"}
+        {"name": "Bank for International Settlements", "url": "https://www.bis.org/doclist/all_pressrels.rss", "category": "Central Banks"},
+        {"name": "Bank of Japan — What's New", "url": "https://www.boj.or.jp/en/rss/whatsnew.xml", "category": "Central Banks"},
+        {"name": "Reserve Bank of Australia — Media Releases", "url": "https://www.rba.gov.au/rss/rss-cb-media-releases.xml", "category": "Central Banks"},
+        {"name": "Bank of Canada — Press Releases", "url": "https://www.bankofcanada.ca/content_type/press-releases/feed/", "category": "Central Banks"},
+        {"name": "US Securities and Exchange Commission — Press Releases", "url": "https://www.sec.gov/rss/news/press.xml", "category": "Regulation and Markets"},
+        {"name": "Eurostat — Economy and Finance News Releases", "url": "https://ec.europa.eu/eurostat/en/search?_estatsearchportlet_WAR_estatsearchportlet_collection=CAT_PREREL&_estatsearchportlet_WAR_estatsearchportlet_theme=PER_ECOFIN&p_p_id=estatsearchportlet_WAR_estatsearchportlet&p_p_lifecycle=2&p_p_mode=view&p_p_resource_id=atom&p_p_state=maximized", "category": "Economic Data"}
     ]
 }
 def load_config():
