@@ -61,8 +61,14 @@ def db_connect():
     db.execute("""CREATE TABLE IF NOT EXISTS calendar_events(
       uid TEXT PRIMARY KEY, summary TEXT NOT NULL, start_utc TEXT NOT NULL, start_local TEXT NOT NULL,
       timezone TEXT NOT NULL, country TEXT NOT NULL, classification TEXT NOT NULL,
-      description TEXT DEFAULT '', source TEXT NOT NULL, source_url TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'CONFIRMED', description TEXT DEFAULT '',
+      event_url TEXT DEFAULT '', source TEXT NOT NULL, source_url TEXT NOT NULL,
       fetched_at TEXT NOT NULL)""")
+    calendar_columns={row[1] for row in db.execute("PRAGMA table_info(calendar_events)").fetchall()}
+    if "status" not in calendar_columns:
+        db.execute("ALTER TABLE calendar_events ADD COLUMN status TEXT NOT NULL DEFAULT 'CONFIRMED'")
+    if "event_url" not in calendar_columns:
+        db.execute("ALTER TABLE calendar_events ADD COLUMN event_url TEXT NOT NULL DEFAULT ''")
     db.commit()
     return db
 def event(level, message):
@@ -120,6 +126,8 @@ def parse_rss(xml_text, feed):
         if not url:
             about=next((value for key,value in item.attrib.items() if key.split("}")[-1]=="about"),"")
             url=about.strip()
+        if not url:
+            continue
         url=urllib.parse.urljoin(feed["url"],url)
         if not title or not safe_http_url(url):
             continue
