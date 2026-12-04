@@ -59,6 +59,11 @@ def db_connect():
       base TEXT NOT NULL, quote TEXT NOT NULL, rate REAL NOT NULL, rate_date TEXT NOT NULL,
       provider TEXT NOT NULL, source_url TEXT NOT NULL, data_type TEXT NOT NULL,
       fetched_at TEXT NOT NULL, PRIMARY KEY(base, quote))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS asset_rates(
+      base TEXT NOT NULL, quote TEXT NOT NULL, label TEXT NOT NULL, asset_class TEXT NOT NULL,
+      rate REAL NOT NULL, rate_date TEXT NOT NULL, provider TEXT NOT NULL,
+      source_url TEXT NOT NULL, data_type TEXT NOT NULL, fetched_at TEXT NOT NULL,
+      PRIMARY KEY(base, quote))""")
     db.execute("""CREATE TABLE IF NOT EXISTS macro_indicators(
       series_id TEXT PRIMARY KEY, label TEXT NOT NULL, unit TEXT NOT NULL, value REAL NOT NULL,
       period TEXT NOT NULL, observation_year INTEGER NOT NULL, observation_period TEXT NOT NULL,
@@ -238,10 +243,11 @@ def _table_is_due(table, refresh_hours):
 
 def refresh_public_data(force=False):
     """Refresh free reference FX, selected official US macro series and the BLS calendar."""
-    result={"fx":0,"macro":0,"calendar":0,"skipped":[],"errors":[]}
+    result={"fx":0,"assets":0,"macro":0,"calendar":0,"skipped":[],"errors":[]}
     refresh_hours=int(C.get("market_data_refresh_hours",12))
     jobs=[
       ("fx","fx_rates",market_data.fetch_fx_rates,refresh_hours),
+      ("assets","asset_rates",market_data.fetch_asset_reference_rates,refresh_hours),
       ("macro","macro_indicators",market_data.fetch_bls_indicators,24),
       ("calendar","calendar_events",economic_calendar.fetch_bls_calendar,refresh_hours)
     ]
@@ -253,7 +259,14 @@ def refresh_public_data(force=False):
             result["skipped"].append(name); continue
         db=None
         try:
-            records=fetcher()
+            payload=fetcher()
+            if name=="assets":
+                records=payload.get("records",[])
+                result["errors"].extend("Asset reference: "+str(issue)[:180] for issue in payload.get("errors",[]))
+                if not records:
+                    raise ValueError("No supported asset reference records were returned.")
+            else:
+                records=payload
             stamp=market_data.fetched_at()
             db=db_connect()
             if name=="fx":
@@ -263,6 +276,16 @@ def refresh_public_data(force=False):
                       rate=excluded.rate,rate_date=excluded.rate_date,provider=excluded.provider,
                       source_url=excluded.source_url,data_type=excluded.data_type,fetched_at=excluded.fetched_at""",
                       (item["base"],item["quote"],item["rate"],item["rate_date"],item["provider"],item["source_url"],item["data_type"],stamp))
+            elif name=="assets":
+                for item in records:
+                    db.execute("""INSERT INTO asset_rates(base,quote,label,asset_class,rate,rate_date,provider,
+                      source_url,data_type,fetched_at) VALUES(?,?,?,?,?,?,?,?,?,?)
+                      ON CONFLICT(base,quote) DO UPDATE SET
+                      label=excluded.label,asset_class=excluded.asset_class,rate=excluded.rate,
+                      rate_date=excluded.rate_date,provider=excluded.provider,source_url=excluded.source_url,
+                      data_type=excluded.data_type,fetched_at=excluded.fetched_at""",
+                      (item["base"],item["quote"],item["asset_label"],item["asset_class"],item["rate"],
+                       item["rate_date"],item["provider"],item["source_url"],item["data_type"],stamp))
             elif name=="macro":
                 for item in records:
                     db.execute("""INSERT INTO macro_indicators(series_id,label,unit,value,period,observation_year,
@@ -304,8 +327,8 @@ def refresh_public_data(force=False):
         finally:
             if db:
                 db.close()
-    if result["fx"] or result["macro"] or result["calendar"]:
-        event("INFO",f"Public data refresh: {result['fx']} FX rates, {result['macro']} macro observations and {result['calendar']} calendar events updated.")
+    if result["fx"] or result["assets"] or result["macro"] or result["calendar"]:
+        event("INFO",f"Public data refresh: {result['fx']} FX rates, {result['assets']} metal/crypto references, {result['macro']} macro observations and {result['calendar']} calendar events updated.")
     return result
 
 def rows(query,args=()):
@@ -315,17 +338,23 @@ def page(message="", csrf_token=""):
     articles=rows("SELECT * FROM articles ORDER BY collected DESC LIMIT 100")
     drafts=rows("SELECT d.*,a.source,a.url FROM drafts d LEFT JOIN articles a ON a.id=d.article_id ORDER BY d.updated DESC LIMIT 100")
     fx_rates=rows("SELECT * FROM fx_rates ORDER BY quote")
+    asset_rates=rows("SELECT * FROM asset_rates ORDER BY base")
     macro_rows=rows("SELECT * FROM macro_indicators ORDER BY label")
     calendar_rows=rows("SELECT * FROM calendar_events WHERE start_utc >= ? ORDER BY start_utc LIMIT 30",(now(),))
     recent_events=rows("SELECT * FROM events ORDER BY id DESC LIMIT 5")
     fx_sync=rows("SELECT MAX(fetched_at) AS updated FROM fx_rates")[0]["updated"]
+    asset_sync=rows("SELECT MAX(fetched_at) AS updated FROM asset_rates")[0]["updated"]
     macro_sync=rows("SELECT MAX(fetched_at) AS updated FROM macro_indicators")[0]["updated"]
     calendar_sync=rows("SELECT MAX(fetched_at) AS updated FROM calendar_events")[0]["updated"]
     fx_html="".join(f'<tr><td>{esc(x["base"]+"/"+x["quote"])}</td><td>{float(x["rate"]):,.5f}</td><td>{esc(x["rate_date"])}</td></tr>' for x in fx_rates)
+    asset_html="".join(
+      f'<tr><td>{esc(x["label"])}</td><td>{esc(x["base"]+"/"+x["quote"])}</td>'
+      f'<td>{float(x["rate"]):,.4f}</td><td>{esc("USD per troy ounce" if x["base"] in ("XAU","XAG") else "USD per unit")}</td>'
+      f'<td>{esc(x["rate_date"])}</td></tr>' for x in asset_rates)
     macro_html="".join(f'<tr><td>{esc(x["label"])}</td><td>{float(x["value"]):,.3f} {esc(x["unit"])}</td><td>{esc(x["period"])}</td><td>{esc(x["footnote"] or "—")}</td></tr>' for x in macro_rows)
     calendar_html="".join(f'<tr><td>{esc(x["start_local"])}</td><td>{esc(x["timezone"])}</td><td><a href="{esc(x["event_url"])}" target="_blank" rel="noopener noreferrer">{esc(x["summary"])}</a></td><td>{esc(x["classification"])}</td><td>{esc(x["status"])}</td></tr>' for x in calendar_rows)
     events_html="".join(f'<li><small>{esc(x["created"])} · {esc(x["level"])}</small> {esc(x["message"])}</li>' for x in recent_events)
-    sync_html=(f'<p class="muted">Last retrieved (UTC) — FX: {esc(fx_sync or "not yet loaded")} · US macro: {esc(macro_sync or "not yet loaded")} · BLS calendar: {esc(calendar_sync or "not yet loaded")}</p>')
+    sync_html=(f'<p class="muted">Last retrieved (UTC) — FX: {esc(fx_sync or "not yet loaded")} · Metal/crypto references: {esc(asset_sync or "not yet loaded")} · US macro: {esc(macro_sync or "not yet loaded")} · BLS calendar: {esc(calendar_sync or "not yet loaded")}</p>')
     counts={s:sum(1 for d in drafts if d["status"]==s) for s in ("draft","review","approved","rejected")}
     article_html="".join(
       f'<article><small>{esc(a["category"])} · {esc(a["source"])} · {esc(a["published"] or "Date unavailable")}</small>'
@@ -364,6 +393,8 @@ small,.muted{{color:#b9b2a5}}article h3{{font-size:17px}}.notice{{color:#f3d58d}
 {sync_html}
 <h3>Foreign exchange reference rates</h3><p class="muted">USD base · Frankfurter multi-provider reference rates · not live broker quotes or executable prices.</p>
 <table><thead><tr><th>Pair</th><th>Reference rate</th><th>Rate date</th></tr></thead><tbody>{fx_html or '<tr><td colspan="3">No rates loaded yet. Use Refresh public data.</td></tr>'}</tbody></table>
+<h3>Selected metal and digital-asset reference rates</h3><p class="muted">Dated Frankfurter reference data · USD per troy ounce for gold/silver; USD per unit for supported digital assets. Not live exchange quotes or executable prices. Availability depends on provider coverage.</p>
+<table><thead><tr><th>Asset</th><th>Pair</th><th>Reference rate</th><th>Unit</th><th>Rate date</th></tr></thead><tbody>{asset_html or '<tr><td colspan="5">No supported asset references loaded.</td></tr>'}</tbody></table>
 <h3>US economic release calendar</h3><p class="muted">Official BLS iCalendar feed · event times shown in the source timezone · PFEI identifies a designated Principal Federal Economic Indicator. This is a US-only calendar, not a global calendar.</p>
 <table><thead><tr><th>Scheduled time</th><th>Timezone</th><th>Release</th><th>Class</th><th>Status</th></tr></thead><tbody>{calendar_html or '<tr><td colspan="5">No upcoming BLS events loaded yet. Use Refresh public data.</td></tr>'}</tbody></table>
 <p class="muted">US Bureau of Labor Statistics schedule: <a href="https://www.bls.gov/schedule/" target="_blank" rel="noopener noreferrer">official source</a>. Event times may be revised by the publisher.</p>
@@ -420,7 +451,7 @@ class Handler(BaseHTTPRequestHandler):
                 n,errors=collect(); msg=f"Collection complete: {n} new stories. {len(errors)} source issue(s)."
             elif self.path=="/market-refresh":
                 result=refresh_public_data(force=True)
-                msg=f"Public data refresh: {result['fx']} FX rates, {result['macro']} macro observations, {result.get('calendar',0)} calendar events; {len(result['errors'])} issue(s)."
+                msg=f"Public data refresh: {result['fx']} FX rates, {result['assets']} asset references, {result['macro']} macro observations, {result.get('calendar',0)} calendar events; {len(result['errors'])} issue(s)."
             else:
                 if self.path=="/draft":
                     did=create_draft(int(f.get("article_id","0")),f.get("format_type","news_brief")); msg=f"Draft #{did} created. Edit it in the editorial queue."
