@@ -57,6 +57,8 @@ python -m unittest discover -s tests -v
 - `tests/` — automated core tests.
 - `EDITORIAL_STANDARDS.md` — editorial and financial-content rules.
 - `SOURCES.md` — official feed register and source verification rules.
+- `DATA_PROVIDER_PLAN.md` — market-data providers, free-tier constraints and data-quality rules.
+- `ECONOMIC_CALENDAR.md` — official macro calendar sources, timezone and event requirements.
 - `CONTENT_TEMPLATES.md` — reusable newsroom and YouTube content structures.
 - `SYSTEM_ARCHITECTURE.md` — system layers, constraints and release boundaries.
 - `INTEGRATION_STATUS.md` — platform-specific connection prerequisites.
