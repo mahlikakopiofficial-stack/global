@@ -1,0 +1,63 @@
+import unittest
+
+import economic_calendar
+
+
+SAMPLE_ICS = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:bls-cpi-20261210@example.test
+DTSTAMP:20261201T120000Z
+DTSTART;TZID=America/New_York:20261210T083000
+SUMMARY:Consumer Price Index
+DESCRIPTION:CPI release\\nOfficial publication
+END:VEVENT
+BEGIN:VEVENT
+UID:bls-other-20261211@example.test
+DTSTART:20261211T150000Z
+SUMMARY:Regional economic report
+END:VEVENT
+END:VCALENDAR
+"""
+
+
+class CalendarParserTests(unittest.TestCase):
+    def test_parses_local_tz_and_utc_events(self):
+        events = economic_calendar.parse_ics(SAMPLE_ICS)
+        self.assertEqual(len(events), 2)
+        self.assertEqual(events[0]["uid"], "bls-cpi-20261210@example.test")
+        self.assertEqual(events[0]["timezone"], "America/New_York")
+        self.assertTrue(events[0]["start_utc"].endswith("+00:00"))
+        self.assertEqual(events[0]["classification"], "PFEI")
+        self.assertIn("Official publication", events[0]["description"])
+
+        self.assertEqual(events[1]["timezone"], "UTC")
+        self.assertEqual(events[1]["classification"], "Other BLS release")
+
+    def test_supports_date_only_events_and_folded_lines(self):
+        text = """BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:holiday-1
+DTSTART;VALUE=DATE:20261225
+SUMMARY:Christmas Day
+  - Federal holiday
+END:VEVENT
+END:VCALENDAR
+"""
+        events = economic_calendar.parse_ics(text)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["summary"], "Christmas Day - Federal holiday")
+
+    def test_ignores_incomplete_events(self):
+        text = """BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:missing-start
+SUMMARY:Incomplete
+END:VEVENT
+END:VCALENDAR
+"""
+        self.assertEqual(economic_calendar.parse_ics(text), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
