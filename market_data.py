@@ -5,13 +5,23 @@ These are informational data sources, not executable market prices or trading si
 import json
 import math
 import urllib.request
+import urllib.error
 from datetime import datetime, timezone
 from typing import Any
 
 FRANKFURTER_URL = "https://api.frankfurter.dev/v2/rates"
+FRANKFURTER_RATE_URL = "https://api.frankfurter.dev/v2/rate"
 BLS_URL = "https://api.bls.gov/publicAPI/v1/timeseries/data/"
 FX_BASE = "USD"
 FX_QUOTES = ("EUR", "GBP", "JPY", "KWD", "PHP", "CHF", "CAD", "AUD", "NZD", "SGD", "HKD", "INR")
+REFERENCE_ASSETS = {
+    "XAU": {"label": "Gold (per troy ounce)", "asset_class": "Precious metal"},
+    "XAG": {"label": "Silver (per troy ounce)", "asset_class": "Precious metal"},
+    "BTC": {"label": "Bitcoin", "asset_class": "Digital asset"},
+    "ETH": {"label": "Ethereum", "asset_class": "Digital asset"},
+    "SOL": {"label": "Solana", "asset_class": "Digital asset"},
+    "XRP": {"label": "XRP", "asset_class": "Digital asset"},
+}
 BLS_SERIES = {
     "LNS14000000": {"label": "US unemployment rate", "unit": "percent", "source": "US Bureau of Labor Statistics"},
     "CUSR0000SA0": {"label": "US CPI-U, seasonally adjusted", "unit": "index points", "source": "US Bureau of Labor Statistics"},
@@ -74,6 +84,30 @@ def fetch_fx_rates(timeout: int = 15) -> list[dict]:
     if not records:
         raise ValueError("Frankfurter returned no valid USD reference rates.")
     return records
+
+
+def fetch_asset_reference_rates(timeout: int = 15) -> dict:
+    """Fetch selected daily metal/crypto reference pairs; skip codes without a current reference."""
+    records = []
+    errors = []
+    for base, metadata in REFERENCE_ASSETS.items():
+        url = f"{FRANKFURTER_RATE_URL}/{base.lower()}/usd"
+        try:
+            payload = _request(url, timeout=timeout)
+            parsed = parse_frankfurter([payload], base)
+            if not parsed:
+                errors.append(base + ": no dated USD reference rate returned")
+                continue
+            item = parsed[0]
+            item["data_type"] = "asset_reference"
+            item["asset_label"] = metadata["label"]
+            item["asset_class"] = metadata["asset_class"]
+            records.append(item)
+        except Exception as exc:
+            errors.append(base + ": " + str(exc)[:180])
+    if not records:
+        raise ValueError("Frankfurter returned no valid selected asset reference rates.")
+    return {"records": records, "errors": errors}
 
 
 def parse_bls(payload: Any) -> list[dict]:
