@@ -16,6 +16,7 @@ BEGIN:VEVENT
 UID:bls-other-20261211@example.test
 DTSTART:20261211T150000Z
 SUMMARY:Regional economic report
+STATUS:CANCELLED
 END:VEVENT
 END:VCALENDAR
 """
@@ -29,10 +30,12 @@ class CalendarParserTests(unittest.TestCase):
         self.assertEqual(events[0]["timezone"], "America/New_York")
         self.assertTrue(events[0]["start_utc"].endswith("+00:00"))
         self.assertEqual(events[0]["classification"], "PFEI")
+        self.assertEqual(events[0]["status"], "CONFIRMED")
         self.assertIn("Official publication", events[0]["description"])
 
         self.assertEqual(events[1]["timezone"], "UTC")
         self.assertEqual(events[1]["classification"], "Other BLS release")
+        self.assertEqual(events[1]["status"], "CANCELLED")
 
     def test_supports_date_only_events_and_folded_lines(self):
         text = """BEGIN:VCALENDAR
