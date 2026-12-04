@@ -137,7 +137,7 @@ class PublicDataIntegrationTests(unittest.TestCase):
         self.assertIn("Selected metal and digital-asset reference rates", page)
         self.assertIn("Gold (per troy ounce)", page)
         self.assertIn("USD per troy ounce", page)
-        self.assertIn("not live exchange quotes", page)
+        self.assertIn("Not live exchange quotes", page)
 
     def test_dashboard_labels_reference_data_and_us_calendar(self):
         with patch.object(app.market_data, "fetch_fx_rates", side_effect=self.fake_fx), \
