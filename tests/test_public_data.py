@@ -1,0 +1,156 @@
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import app
+
+
+class PublicDataIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.old_db = app.DB
+        app.DB = os.path.join(self.temp.name, "test_mahlika.db")
+        app.db_connect().close()
+
+    def tearDown(self):
+        app.DB = self.old_db
+        self.temp.cleanup()
+
+    def fake_fx(self):
+        return [{
+            "base": "USD", "quote": "KWD", "rate": 0.306,
+            "rate_date": "2026-12-03", "provider": "Test FX",
+            "source_url": "https://example.com/fx", "data_type": "reference",
+        }]
+
+    def fake_assets(self):
+        return {
+            "records": [{
+                "base": "XAU", "quote": "USD", "rate": 3900.0,
+                "rate_date": "2026-12-03", "provider": "Test Frankfurter",
+                "source_url": "https://example.com/assets", "data_type": "asset_reference",
+                "asset_label": "Gold (per troy ounce)", "asset_class": "Precious metal",
+            }],
+            "errors": [],
+        }
+
+    def fake_macro(self):
+        return [{
+            "series_id": "LNS14000000", "label": "US unemployment rate",
+            "unit": "percent", "value": 4.1, "period": "2026 November",
+            "observation_year": 2026, "observation_period": "M11",
+            "footnote": "", "provider": "Test BLS",
+            "source_url": "https://example.com/bls",
+            "data_type": "official_historical_macro",
+        }]
+
+    def fake_calendar(self):
+        return [{
+            "uid": "test-event-1", "summary": "Test release",
+            "start_utc": "2099-01-01T13:30:00+00:00",
+            "start_local": "2099-01-01T08:30:00-05:00",
+            "timezone": "America/New_York", "country": "United States",
+            "classification": "PFEI", "status": "CONFIRMED",
+            "description": "", "event_url": "https://example.com/release",
+            "source": "US Bureau of Labor Statistics", "source_url": "https://example.com/calendar",
+        }]
+
+    def test_refresh_persists_all_public_data_categories(self):
+        with patch.object(app.market_data, "fetch_fx_rates", side_effect=self.fake_fx), \
+             patch.object(app.market_data, "fetch_asset_reference_rates", side_effect=self.fake_assets), \
+             patch.object(app.market_data, "fetch_bls_indicators", side_effect=self.fake_macro), \
+             patch.object(app.economic_calendar, "fetch_bls_calendar", side_effect=self.fake_calendar):
+            result = app.refresh_public_data(force=True)
+
+        self.assertEqual(result["fx"], 1)
+        self.assertEqual(result["assets"], 1)
+        self.assertEqual(result["macro"], 1)
+        self.assertEqual(result["calendar"], 1)
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(app.rows("SELECT quote FROM fx_rates")[0]["quote"], "KWD")
+        self.assertEqual(app.rows("SELECT base FROM asset_rates")[0]["base"], "XAU")
+        self.assertEqual(app.rows("SELECT value FROM macro_indicators")[0]["value"], 4.1)
+        self.assertEqual(app.rows("SELECT status FROM calendar_events")[0]["status"], "CONFIRMED")
+
+    def test_migrates_legacy_calendar_database(self):
+        legacy_path = os.path.join(self.temp.name, "legacy.db")
+        import sqlite3
+        db = sqlite3.connect(legacy_path)
+        db.execute("""CREATE TABLE calendar_events(
+            uid TEXT PRIMARY KEY, summary TEXT NOT NULL, start_utc TEXT NOT NULL,
+            start_local TEXT NOT NULL, timezone TEXT NOT NULL, country TEXT NOT NULL,
+            classification TEXT NOT NULL, description TEXT DEFAULT '',
+            source TEXT NOT NULL, source_url TEXT NOT NULL, fetched_at TEXT NOT NULL)""")
+        db.commit()
+        db.close()
+
+        current_db = app.DB
+        try:
+            app.DB = legacy_path
+            migrated = app.db_connect()
+            columns = {row[1] for row in migrated.execute("PRAGMA table_info(calendar_events)")}
+            migrated.close()
+        finally:
+            app.DB = current_db
+
+        self.assertIn("status", columns)
+        self.assertIn("event_url", columns)
+
+    def test_calendar_refresh_removes_withdrawn_items(self):
+        replacement = dict(self.fake_calendar()[0])
+        replacement["uid"] = "test-event-2"
+        replacement["summary"] = "Replacement release"
+        with patch.object(app.market_data, "fetch_fx_rates", side_effect=self.fake_fx), \
+             patch.object(app.market_data, "fetch_asset_reference_rates", side_effect=self.fake_assets), \
+             patch.object(app.market_data, "fetch_bls_indicators", side_effect=self.fake_macro), \
+             patch.object(app.economic_calendar, "fetch_bls_calendar",
+                          side_effect=[self.fake_calendar(), [replacement]]):
+            app.refresh_public_data(force=True)
+            second = app.refresh_public_data(force=True)
+
+        rows = app.rows("SELECT uid FROM calendar_events ORDER BY uid")
+        self.assertEqual([row["uid"] for row in rows], ["test-event-2"])
+        self.assertEqual(second["calendar"], 1)
+
+    def test_force_refresh_does_not_bypass_bls_daily_cooldown(self):
+        with patch.object(app.market_data, "fetch_fx_rates", side_effect=self.fake_fx) as fx, \
+             patch.object(app.market_data, "fetch_asset_reference_rates", side_effect=self.fake_assets) as assets, \
+             patch.object(app.market_data, "fetch_bls_indicators", side_effect=self.fake_macro) as macro, \
+             patch.object(app.economic_calendar, "fetch_bls_calendar", side_effect=self.fake_calendar) as calendar:
+            app.refresh_public_data(force=True)
+            second = app.refresh_public_data(force=True)
+
+        self.assertEqual(macro.call_count, 1)
+        self.assertEqual(fx.call_count, 2)
+        self.assertEqual(assets.call_count, 2)
+        self.assertEqual(calendar.call_count, 2)
+        self.assertIn("macro", second["skipped"])
+
+    def test_dashboard_displays_asset_reference_data_separately(self):
+        with patch.object(app.market_data, "fetch_fx_rates", side_effect=self.fake_fx), \
+             patch.object(app.market_data, "fetch_asset_reference_rates", side_effect=self.fake_assets), \
+             patch.object(app.market_data, "fetch_bls_indicators", side_effect=self.fake_macro), \
+             patch.object(app.economic_calendar, "fetch_bls_calendar", side_effect=self.fake_calendar):
+            app.refresh_public_data(force=True)
+        page = app.page("test message", "csrf")
+        self.assertIn("Selected metal and digital-asset reference rates", page)
+        self.assertIn("Gold (per troy ounce)", page)
+        self.assertIn("USD per troy ounce", page)
+        self.assertIn("Not live exchange quotes", page)
+
+    def test_dashboard_labels_reference_data_and_us_calendar(self):
+        with patch.object(app.market_data, "fetch_fx_rates", side_effect=self.fake_fx), \
+             patch.object(app.market_data, "fetch_asset_reference_rates", side_effect=self.fake_assets), \
+             patch.object(app.market_data, "fetch_bls_indicators", side_effect=self.fake_macro), \
+             patch.object(app.economic_calendar, "fetch_bls_calendar", side_effect=self.fake_calendar):
+            app.refresh_public_data(force=True)
+        page = app.page("test message", "csrf")
+        self.assertIn("not live broker quotes", page)
+        self.assertIn("US economic release calendar", page)
+        self.assertIn("PFEI", page)
+        self.assertIn("2099-01-01", page)
+
+
+if __name__ == "__main__":
+    unittest.main()

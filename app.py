@@ -1,6 +1,8 @@
-"""MAHLIKA local free starter. Python standard library only."""
-import html, json, os, sqlite3, threading, time, urllib.parse, urllib.request
-from datetime import datetime, timezone
+"""MAHLIKA local editorial desk. Python standard library only; no financial execution."""
+import html, json, os, secrets, sqlite3, threading, time, urllib.parse, urllib.request, urllib.error, xml.etree.ElementTree as ET
+import market_data
+import economic_calendar
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -9,6 +11,7 @@ CFG = os.path.join(ROOT, "config.json")
 DEFAULT = {
     "host": "127.0.0.1", "port": 8765, "refresh_minutes": 30,
     "auto_collect": True, "auto_publish": False, "max_articles_per_category": 15,
+    "request_timeout_seconds": 20, "market_data_refresh_hours": 12, "auto_refresh_public_data": True,
     "categories": {
         "Global Finance": '"finance" OR "financial markets" OR economy',
         "Crypto": "cryptocurrency OR bitcoin OR ethereum",
@@ -16,118 +19,464 @@ DEFAULT = {
         "Stocks": "stock market OR shares OR equities",
         "Commodities": "gold price OR oil price OR commodities",
         "Central Banks": "central bank OR interest rates OR monetary policy"
-    }
+    },
+    "rss_feeds": [
+        {"name": "Federal Reserve", "url": "https://www.federalreserve.gov/feeds/press_all.xml", "category": "Central Banks"},
+        {"name": "European Central Bank", "url": "https://www.ecb.europa.eu/rss/press.html", "category": "Central Banks"},
+        {"name": "Bank of England", "url": "https://www.bankofengland.co.uk/rss/news", "category": "Central Banks"},
+        {"name": "BLS Latest Releases", "url": "https://www.bls.gov/feed/bls_latest.rss", "category": "Economic Data"},
+        {"name": "BLS Consumer Price Index", "url": "https://blsmon1.bls.gov/feed/cpi_latest.rss", "category": "Economic Data"},
+        {"name": "BLS Employment Situation", "url": "https://blsmon1.bls.gov/feed/empsit.rss", "category": "Economic Data"},
+        {"name": "EIA Today in Energy", "url": "https://www.eia.gov/rss/todayinenergy.xml", "category": "Energy and Commodities"},
+        {"name": "EIA Press Releases", "url": "https://www.eia.gov/rss/press_rss.xml", "category": "Energy and Commodities"},
+        {"name": "Bank for International Settlements", "url": "https://www.bis.org/doclist/all_pressrels.rss", "category": "Central Banks"}
+    ]
 }
-def config():
+def load_config():
     if not os.path.exists(CFG):
         with open(CFG, "w", encoding="utf-8") as f: json.dump(DEFAULT, f, indent=2)
     with open(CFG, encoding="utf-8") as f: c = json.load(f)
     for k, v in DEFAULT.items(): c.setdefault(k, v)
     return c
-C = config()
-
-def connect():
+C = load_config()
+def now(): return datetime.now(timezone.utc).isoformat()
+def db_connect():
     db = sqlite3.connect(DB, timeout=20)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys=ON")
     db.execute("""CREATE TABLE IF NOT EXISTS articles(
-      id INTEGER PRIMARY KEY, url TEXT UNIQUE, title TEXT, source TEXT,
-      published TEXT, category TEXT, collected TEXT)""")
+      id INTEGER PRIMARY KEY, url TEXT UNIQUE NOT NULL, title TEXT NOT NULL,
+      source TEXT, published TEXT, category TEXT, collected TEXT NOT NULL,
+      summary TEXT DEFAULT '')""")
+    db.execute("""CREATE TABLE IF NOT EXISTS drafts(
+      id INTEGER PRIMARY KEY, article_id INTEGER, title TEXT NOT NULL,
+      body TEXT NOT NULL, channel TEXT DEFAULT 'manual', status TEXT NOT NULL DEFAULT 'draft',
+      created TEXT NOT NULL, updated TEXT NOT NULL,
+      FOREIGN KEY(article_id) REFERENCES articles(id))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS events(
+      id INTEGER PRIMARY KEY, created TEXT NOT NULL, level TEXT NOT NULL, message TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS fx_rates(
+      base TEXT NOT NULL, quote TEXT NOT NULL, rate REAL NOT NULL, rate_date TEXT NOT NULL,
+      provider TEXT NOT NULL, source_url TEXT NOT NULL, data_type TEXT NOT NULL,
+      fetched_at TEXT NOT NULL, PRIMARY KEY(base, quote))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS asset_rates(
+      base TEXT NOT NULL, quote TEXT NOT NULL, label TEXT NOT NULL, asset_class TEXT NOT NULL,
+      rate REAL NOT NULL, rate_date TEXT NOT NULL, provider TEXT NOT NULL,
+      source_url TEXT NOT NULL, data_type TEXT NOT NULL, fetched_at TEXT NOT NULL,
+      PRIMARY KEY(base, quote))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS macro_indicators(
+      series_id TEXT PRIMARY KEY, label TEXT NOT NULL, unit TEXT NOT NULL, value REAL NOT NULL,
+      period TEXT NOT NULL, observation_year INTEGER NOT NULL, observation_period TEXT NOT NULL,
+      footnote TEXT DEFAULT '', provider TEXT NOT NULL, source_url TEXT NOT NULL,
+      data_type TEXT NOT NULL, fetched_at TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS calendar_events(
+      uid TEXT PRIMARY KEY, summary TEXT NOT NULL, start_utc TEXT NOT NULL, start_local TEXT NOT NULL,
+      timezone TEXT NOT NULL, country TEXT NOT NULL, classification TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'CONFIRMED', description TEXT DEFAULT '',
+      event_url TEXT DEFAULT '', source TEXT NOT NULL, source_url TEXT NOT NULL,
+      fetched_at TEXT NOT NULL)""")
+    calendar_columns={row[1] for row in db.execute("PRAGMA table_info(calendar_events)").fetchall()}
+    if "status" not in calendar_columns:
+        db.execute("ALTER TABLE calendar_events ADD COLUMN status TEXT NOT NULL DEFAULT 'CONFIRMED'")
+    if "event_url" not in calendar_columns:
+        db.execute("ALTER TABLE calendar_events ADD COLUMN event_url TEXT NOT NULL DEFAULT ''")
     db.commit()
     return db
-
-def collect():
-    db = connect(); added = 0; errors = []
-    for category, query in C["categories"].items():
+def event(level, message):
+    db=db_connect(); db.execute("INSERT INTO events(created,level,message) VALUES(?,?,?)",(now(),level,str(message)[:500])); db.commit(); db.close()
+def safe_http_url(url):
+    try:
+        p=urllib.parse.urlparse(url)
+        return p.scheme in ("http","https") and bool(p.netloc) and not p.username and not p.password
+    except Exception: return False
+def http_get(url, accept="*/*"):
+    if not safe_http_url(url): raise ValueError("Only valid public HTTP(S) source URLs are allowed.")
+    req=urllib.request.Request(url,headers={"User-Agent":"MAHLIKA-NewsDesk/1.0 (source discovery)","Accept":accept})
+    with urllib.request.urlopen(req,timeout=int(C.get("request_timeout_seconds",20))) as r:
+        return r.read(4_000_000).decode("utf-8","replace")
+def save_article(db, url, title, source, published, category, summary=""):
+    if not safe_http_url(url) or not title.strip(): return 0
+    cur=db.execute("""INSERT OR IGNORE INTO articles(url,title,source,published,category,collected,summary)
+      VALUES(?,?,?,?,?,?,?)""",(url,title.strip()[:500],source or "Unknown",published or "",category,now(),summary[:1000]))
+    return cur.rowcount
+def collect_gdelt(db):
+    added=0; errors=[]
+    for category,query in C.get("categories",{}).items():
         try:
-            params = urllib.parse.urlencode({
-                "query": query, "mode": "ArtList", "format": "json",
-                "sort": "DateDesc", "maxrecords": min(50, int(C["max_articles_per_category"]))
-            })
-            req = urllib.request.Request(
-                "https://api.gdeltproject.org/api/v2/doc/doc?" + params,
-                headers={"User-Agent": "MAHLIKA-Free-Starter/1.0"})
-            with urllib.request.urlopen(req, timeout=25) as r:
-                articles = json.loads(r.read().decode("utf-8", "replace")).get("articles", [])
-            for a in articles:
-                url, title = (a.get("url") or "").strip(), (a.get("title") or "").strip()
-                if not url or not title: continue
-                cur = db.execute(
-                    "INSERT OR IGNORE INTO articles(url,title,source,published,category,collected) VALUES(?,?,?,?,?,?)",
-                    (url, title, a.get("domain", "Unknown"), a.get("seendate", ""),
-                     category, datetime.now(timezone.utc).isoformat()))
-                added += cur.rowcount
-            db.commit()
-            time.sleep(1)
+            params=urllib.parse.urlencode({"query":query,"mode":"ArtList","format":"json","sort":"DateDesc","maxrecords":min(50,int(C.get("max_articles_per_category",15)))})
+            data=json.loads(http_get("https://api.gdeltproject.org/api/v2/doc/doc?"+params,"application/json"))
+            for a in data.get("articles",[]):
+                url=(a.get("url") or "").strip()
+                added += save_article(db,url,(a.get("title") or "").strip(),a.get("domain","Unknown"),a.get("seendate",""),category)
+            time.sleep(.5)
+        except Exception as e: errors.append(category+": "+str(e)[:180])
+    return added,errors
+def parse_rss(xml_text, feed):
+    """Parse RSS 2.0, RSS 1.0/RDF and Atom entries into normalized article records."""
+    if "<!DOCTYPE" in xml_text.upper() or "<!ENTITY" in xml_text.upper():
+        raise ValueError("RSS feed includes a prohibited DTD/entity declaration.")
+    root=ET.fromstring(xml_text)
+    entries=[node for node in root.iter() if node.tag.split("}")[-1] in ("item","entry")]
+    parsed=[]
+    for item in entries[:50]:
+        children=list(item)
+        def child_text(names):
+            for node in children:
+                if node.tag.split("}")[-1] in names and node.text and node.text.strip():
+                    return node.text.strip()
+            return ""
+        title=child_text({"title"})
+        url=child_text({"link"})
+        link_candidates=[]
+        for node in children:
+            if node.tag.split("}")[-1]=="link":
+                href=node.attrib.get("href","").strip()
+                if href:
+                    rel=node.attrib.get("rel","alternate").lower()
+                    link_candidates.append((0 if rel in ("alternate","") else 1,href))
+        if not url and link_candidates:
+            url=sorted(link_candidates)[0][1]
+        if not url:
+            about=next((value for key,value in item.attrib.items() if key.split("}")[-1]=="about"),"")
+            url=about.strip()
+        if not url:
+            continue
+        url=urllib.parse.urljoin(feed["url"],url)
+        if not title or not safe_http_url(url):
+            continue
+        published=child_text({"pubDate","published","updated","date"})
+        summary=child_text({"description","summary","content"})
+        parsed.append({
+            "url":url,"title":title,"source":feed.get("name","RSS"),
+            "published":published,"category":feed.get("category","Global Finance"),
+            "summary":summary
+        })
+    return parsed
+
+def collect_rss(db):
+    added=0; errors=[]
+    for feed in C.get("rss_feeds",[]):
+        try:
+            xml_text=http_get(feed["url"],"application/rss+xml, application/atom+xml, application/xml")
+            for item in parse_rss(xml_text,feed):
+                added += save_article(db,item["url"],item["title"],item["source"],
+                                      item["published"],item["category"],item["summary"])
         except Exception as e:
-            errors.append(category + ": " + str(e))
-    db.close()
-    return added, errors
+            errors.append(str(feed.get("name","RSS"))+": "+str(e)[:180])
+    return added,errors
+def collect():
+    db=db_connect()
+    try:
+        a,e=collect_gdelt(db); b,f=collect_rss(db); db.commit()
+        for issue in e+f:
+            event("WARN","Source collection issue: "+issue)
+        event("INFO",f"Collection finished: {a+b} new items; {len(e+f)} source errors.")
+        return a+b,e+f
+    finally: db.close()
+def make_draft(article, format_type="news_brief"):
+    title=article["title"]; source=article["source"]; url=article["url"]; category=article["category"]
+    common=(f"MAHLIKA | {category.upper()}\n\n{title}\n\n")
+    templates={
+      "news_brief": common +
+        "What happened:\n[Summarise only after reading and verifying the original source.]\n\n"
+        "Why it matters:\n[Explain the context neutrally. Separate facts from analysis.]\n\n"
+        "What remains unclear:\n[Note missing context or uncertainty.]\n\n",
+      "social_caption": common +
+        "[Write a concise, factual summary in original wording after checking the linked report.]\n\n"
+        "Key context: [One useful, neutral point.]\n"
+        "Read more: [Keep the original source link.]\n\n",
+      "youtube_short": common +
+        "Target duration: 30–60 seconds\n\n"
+        "0–5 sec — Opening:\n[Introduce the verified development clearly; avoid sensationalism.]\n\n"
+        "5–20 sec — What happened:\n[State the key facts, date and source.]\n\n"
+        "20–45 sec — Why it matters:\n[Explain one important point in plain language.]\n\n"
+        "45–60 sec — Closing:\n[Summarise the context and say: Understand the World. Follow the Markets.]\n\n",
+      "youtube_briefing": common +
+        "Target duration: 2–4 minutes\n\n"
+        "Opening:\n[Set the topic and date.]\n\n"
+        "Verified developments:\n[Explain the central facts with source attribution.]\n\n"
+        "Background and context:\n[Explain what viewers need to know.]\n\n"
+        "Why it matters:\n[Explain broad implications without predicting markets.]\n\n"
+        "Uncertainties and caveats:\n[State what is unknown or data limitations.]\n\n"
+        "Closing:\nUnderstand the World. Follow the Markets.\n\n",
+      "youtube_script": common +
+        "Opening:\n[Introduce the development without sensationalism.]\n\n"
+        "What happened:\n[Explain the verified facts and date.]\n\n"
+        "Why it matters:\n[Explain the wider context in plain language.]\n\n"
+        "Important caveat:\n[State what is uncertain or not yet known.]\n\n"
+        "Closing:\nUnderstand the World. Follow the Markets.\n\n",
+      "explainer": common +
+        "The key question:\n[State the question viewers need answered.]\n\n"
+        "Background:\n[Add independently verified context.]\n\n"
+        "What this could mean:\n[Explain possible broad implications without predicting outcomes.]\n\n"
+        "What we do not know:\n[Explain the limits of available information.]\n\n"
+    }
+    if format_type not in templates: raise ValueError("Unknown editorial format.")
+    return (templates[format_type] +
+      f"Source: {source}\nOriginal report: {url}\n\n"
+      "MAHLIKA — Understand the World. Follow the Markets.\n"
+      "For information and education only. Not investment advice.")
+def create_draft(article_id, format_type="news_brief"):
+    db=db_connect(); a=db.execute("SELECT * FROM articles WHERE id=?",(article_id,)).fetchone()
+    if not a: db.close(); raise ValueError("Story not found.")
+    body=make_draft(a,format_type)
+    cur=db.execute("INSERT INTO drafts(article_id,title,body,channel,status,created,updated) VALUES(?,?,?,?,?,?,?)",
+      (article_id,a["title"],body,format_type,"draft",now(),now()))
+    db.commit(); did=cur.lastrowid; db.close(); event("INFO",f"{format_type} draft #{did} created from story #{article_id}."); return did
+def set_draft(draft_id,status,body=None):
+    if status not in ("draft","review","approved","rejected"): raise ValueError("Invalid editorial status.")
+    db=db_connect(); row=db.execute("SELECT * FROM drafts WHERE id=?",(draft_id,)).fetchone()
+    if not row: db.close(); raise ValueError("Draft not found.")
+    newbody=(body if body is not None else row["body"])[:12000]
+    db.execute("UPDATE drafts SET status=?,body=?,updated=? WHERE id=?",(status,newbody,now(),draft_id))
+    db.commit(); db.close(); event("INFO",f"Draft #{draft_id} moved to {status}.")
+def _table_is_due(table, refresh_hours):
+    result=rows(f"SELECT MAX(fetched_at) AS latest FROM {table}")
+    latest=result[0]["latest"] if result else None
+    if not latest: return True
+    try:
+        stamp=datetime.fromisoformat(latest)
+        if stamp.tzinfo is None: stamp=stamp.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc)-stamp).total_seconds() >= max(1,int(refresh_hours))*3600
+    except (TypeError,ValueError):
+        return True
 
-def stories():
-    db = connect()
-    rows = db.execute("SELECT title,source,published,category,url FROM articles ORDER BY collected DESC LIMIT 200").fetchall()
-    db.close()
-    return rows
+def refresh_public_data(force=False):
+    """Refresh free reference FX, selected official US macro series and the BLS calendar."""
+    result={"fx":0,"assets":0,"macro":0,"calendar":0,"skipped":[],"errors":[]}
+    refresh_hours=int(C.get("market_data_refresh_hours",12))
+    jobs=[
+      ("fx","fx_rates",market_data.fetch_fx_rates,refresh_hours),
+      ("assets","asset_rates",market_data.fetch_asset_reference_rates,refresh_hours),
+      ("macro","macro_indicators",market_data.fetch_bls_indicators,24),
+      ("calendar","calendar_events",economic_calendar.fetch_bls_calendar,refresh_hours)
+    ]
+    for name,table,fetcher,hours in jobs:
+        # BLS v1 has a small daily request allowance; even manual refresh cannot bypass its 24h cache.
+        if name=="macro" and not _table_is_due(table,24):
+            result["skipped"].append(name); continue
+        if not force and not _table_is_due(table,hours):
+            result["skipped"].append(name); continue
+        db=None
+        try:
+            payload=fetcher()
+            if name=="assets":
+                records=payload.get("records",[])
+                result["errors"].extend("Asset reference: "+str(issue)[:180] for issue in payload.get("errors",[]))
+                for issue in payload.get("errors",[]):
+                    event("WARN","Asset reference unavailable: "+str(issue)[:300])
+                if not records:
+                    raise ValueError("No supported asset reference records were returned.")
+            else:
+                records=payload
+            stamp=market_data.fetched_at()
+            db=db_connect()
+            if name=="fx":
+                for item in records:
+                    db.execute("""INSERT INTO fx_rates(base,quote,rate,rate_date,provider,source_url,data_type,fetched_at)
+                      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(base,quote) DO UPDATE SET
+                      rate=excluded.rate,rate_date=excluded.rate_date,provider=excluded.provider,
+                      source_url=excluded.source_url,data_type=excluded.data_type,fetched_at=excluded.fetched_at""",
+                      (item["base"],item["quote"],item["rate"],item["rate_date"],item["provider"],item["source_url"],item["data_type"],stamp))
+            elif name=="assets":
+                for item in records:
+                    db.execute("""INSERT INTO asset_rates(base,quote,label,asset_class,rate,rate_date,provider,
+                      source_url,data_type,fetched_at) VALUES(?,?,?,?,?,?,?,?,?,?)
+                      ON CONFLICT(base,quote) DO UPDATE SET
+                      label=excluded.label,asset_class=excluded.asset_class,rate=excluded.rate,
+                      rate_date=excluded.rate_date,provider=excluded.provider,source_url=excluded.source_url,
+                      data_type=excluded.data_type,fetched_at=excluded.fetched_at""",
+                      (item["base"],item["quote"],item["asset_label"],item["asset_class"],item["rate"],
+                       item["rate_date"],item["provider"],item["source_url"],item["data_type"],stamp))
+            elif name=="macro":
+                for item in records:
+                    db.execute("""INSERT INTO macro_indicators(series_id,label,unit,value,period,observation_year,
+                      observation_period,footnote,provider,source_url,data_type,fetched_at)
+                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(series_id) DO UPDATE SET
+                      label=excluded.label,unit=excluded.unit,value=excluded.value,period=excluded.period,
+                      observation_year=excluded.observation_year,observation_period=excluded.observation_period,
+                      footnote=excluded.footnote,provider=excluded.provider,source_url=excluded.source_url,
+                      data_type=excluded.data_type,fetched_at=excluded.fetched_at""",
+                      (item["series_id"],item["label"],item["unit"],item["value"],str(item["period"]),
+                       item["observation_year"],item["observation_period"],item["footnote"],item["provider"],
+                       item["source_url"],item["data_type"],stamp))
+            else:
+                # A valid non-empty provider response is authoritative: remove withdrawn future items
+                # before replacing this provider's snapshot, inside the same SQLite transaction.
+                provider_names={item.get("source","") for item in records if item.get("source")}
+                for provider_name in provider_names:
+                    db.execute("DELETE FROM calendar_events WHERE source=?", (provider_name,))
+                for item in records:
+                    db.execute("""INSERT INTO calendar_events(uid,summary,start_utc,start_local,timezone,country,
+                      classification,status,description,event_url,source,source_url,fetched_at)
+                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(uid) DO UPDATE SET
+                      summary=excluded.summary,start_utc=excluded.start_utc,start_local=excluded.start_local,
+                      timezone=excluded.timezone,country=excluded.country,classification=excluded.classification,
+                      status=excluded.status,description=excluded.description,event_url=excluded.event_url,
+                      source=excluded.source,source_url=excluded.source_url,fetched_at=excluded.fetched_at""",
+                      (item["uid"],item["summary"],item["start_utc"],item["start_local"],item["timezone"],
+                       item["country"],item["classification"],item["status"],item["description"],item["event_url"],
+                       item["source"],item["source_url"],stamp))
+                cutoff=(datetime.now(timezone.utc)-timedelta(days=365)).isoformat()
+                db.execute("DELETE FROM calendar_events WHERE start_utc < ?",(cutoff,))
+            db.commit()
+            result[name]=len(records)
+        except Exception as e:
+            if db:
+                db.rollback()
+            result["errors"].append(name+": "+str(e)[:200])
+            event("ERROR",name+" data refresh failed: "+str(e)[:300])
+        finally:
+            if db:
+                db.close()
+    if result["fx"] or result["assets"] or result["macro"] or result["calendar"]:
+        event("INFO",f"Public data refresh: {result['fx']} FX rates, {result['assets']} metal/crypto references, {result['macro']} macro observations and {result['calendar']} calendar events updated.")
+    return result
 
-def draft(r):
-    title, source, published, category, url = r
-    return (f"MAHLIKA | {category.upper()}\\n\\n{title}\\nSource: {source}\\n"
-            f"Published: {published or 'Not supplied'}\\nOriginal: {url}\\n\\n"
-            "Verify the original report and relevant facts before publication.\\n"
-            "MAHLIKA — Understand the World. Follow the Markets.\\n"
-            "For information and education only. Not investment advice.")
-
-def esc(x): return html.escape(str(x or ""))
-def render(message=""):
-    rows = stories()
-    items = "".join(
-      f'<article><small>{esc(r[3])} · {esc(r[1])} · {esc(r[2] or "Date unavailable")}</small>'
-      f'<h3>{esc(r[0])}</h3><a href="{esc(r[4])}" target="_blank" rel="noopener">Open source</a>'
-      f'<details><summary>Prepare draft</summary><textarea readonly>{esc(draft(r))}</textarea></details></article>'
-      for r in rows)
-    return f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+def rows(query,args=()):
+    db=db_connect(); out=db.execute(query,args).fetchall(); db.close(); return out
+def esc(v): return html.escape(str(v or ""),quote=True)
+def page(message="", csrf_token=""):
+    articles=rows("SELECT * FROM articles ORDER BY collected DESC LIMIT 100")
+    drafts=rows("SELECT d.*,a.source,a.url FROM drafts d LEFT JOIN articles a ON a.id=d.article_id ORDER BY d.updated DESC LIMIT 100")
+    fx_rates=rows("SELECT * FROM fx_rates ORDER BY quote")
+    asset_rates=rows("SELECT * FROM asset_rates ORDER BY base")
+    macro_rows=rows("SELECT * FROM macro_indicators ORDER BY label")
+    calendar_rows=rows("SELECT * FROM calendar_events WHERE start_utc >= ? ORDER BY start_utc LIMIT 30",(now(),))
+    recent_events=rows("SELECT * FROM events ORDER BY id DESC LIMIT 5")
+    fx_sync=rows("SELECT MAX(fetched_at) AS updated FROM fx_rates")[0]["updated"]
+    asset_sync=rows("SELECT MAX(fetched_at) AS updated FROM asset_rates")[0]["updated"]
+    macro_sync=rows("SELECT MAX(fetched_at) AS updated FROM macro_indicators")[0]["updated"]
+    calendar_sync=rows("SELECT MAX(fetched_at) AS updated FROM calendar_events")[0]["updated"]
+    fx_html="".join(f'<tr><td>{esc(x["base"]+"/"+x["quote"])}</td><td>{float(x["rate"]):,.5f}</td><td>{esc(x["rate_date"])}</td></tr>' for x in fx_rates)
+    asset_html="".join(
+      f'<tr><td>{esc(x["label"])}</td><td>{esc(x["base"]+"/"+x["quote"])}</td>'
+      f'<td>{float(x["rate"]):,.4f}</td><td>{esc("USD per troy ounce" if x["base"] in ("XAU","XAG") else "USD per unit")}</td>'
+      f'<td>{esc(x["rate_date"])}</td></tr>' for x in asset_rates)
+    macro_html="".join(f'<tr><td>{esc(x["label"])}</td><td>{float(x["value"]):,.3f} {esc(x["unit"])}</td><td>{esc(x["period"])}</td><td>{esc(x["footnote"] or "—")}</td></tr>' for x in macro_rows)
+    calendar_html="".join(f'<tr><td>{esc(x["start_local"])}</td><td>{esc(x["timezone"])}</td><td><a href="{esc(x["event_url"])}" target="_blank" rel="noopener noreferrer">{esc(x["summary"])}</a></td><td>{esc(x["classification"])}</td><td>{esc(x["status"])}</td></tr>' for x in calendar_rows)
+    events_html="".join(f'<li><small>{esc(x["created"])} · {esc(x["level"])}</small> {esc(x["message"])}</li>' for x in recent_events)
+    sync_html=(f'<p class="muted">Last retrieved (UTC) — FX: {esc(fx_sync or "not yet loaded")} · Metal/crypto references: {esc(asset_sync or "not yet loaded")} · US macro: {esc(macro_sync or "not yet loaded")} · BLS calendar: {esc(calendar_sync or "not yet loaded")}</p>')
+    counts={s:sum(1 for d in drafts if d["status"]==s) for s in ("draft","review","approved","rejected")}
+    article_html="".join(
+      f'<article><small>{esc(a["category"])} · {esc(a["source"])} · {esc(a["published"] or "Date unavailable")}</small>'
+      f'<h3>{esc(a["title"])}</h3><p class="muted">{esc(a["summary"])}</p><a target="_blank" rel="noopener noreferrer" href="{esc(a["url"])}">Read original source</a>'
+      f'<form method="post" action="/draft"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}"><input type="hidden" name="article_id" value="{a["id"]}">'
+      f'<select name="format_type"><option value="news_brief">News brief</option><option value="social_caption">Social caption</option><option value="youtube_short">YouTube Short (30–60s)</option><option value="youtube_briefing">YouTube briefing (2–4 min)</option><option value="youtube_script">YouTube script</option><option value="explainer">Explainer</option></select><button>Create draft</button></form></article>'
+      for a in articles)
+    draft_html=""
+    for d in drafts:
+        draft_html += (f'<article><small>Draft #{d["id"]} · {esc(d["channel"])} · <b>{esc(d["status"].upper())}</b></small>'
+          f'<h3>{esc(d["title"])}</h3><form method="post" action="/save"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}">'
+          f'<input type="hidden" name="draft_id" value="{d["id"]}"><textarea name="body">{esc(d["body"])}</textarea>'
+          f'<div class="actions"><button name="status" value="draft">Save draft</button>'
+          f'<button name="status" value="review">Send to review</button>'
+          f'<button name="status" value="approved">Approve copy (publishing OFF)</button>'
+          f'<button name="status" value="rejected">Reject</button></div></form>'
+          f'<small>Source: {esc(d["source"])} · <a href="{esc(d["url"])}" target="_blank" rel="noopener">Open original</a></small></article>')
+    msg=f'<p class="notice">{esc(message)}</p>' if message else ""
+    return f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MAHLIKA Control Center</title><style>
-body{{background:#101010;color:#f5f1e8;font:15px Arial;margin:0}}header{{padding:24px max(18px,calc((100% - 980px)/2));background:#191919;border-bottom:1px solid #b49350}}
-main{{max-width:980px;margin:24px auto;padding:0 18px}}.gold,a,summary{{color:#dfc27b}}.gold{{letter-spacing:4px;font-weight:bold}}
-.panel,article{{background:#191919;border:1px solid #39342a;border-radius:10px;padding:18px;margin-bottom:14px}}
-button{{background:#d0ae66;border:0;border-radius:6px;padding:12px 18px;font-weight:bold;cursor:pointer}}
-small,.muted{{color:#b9b2a5}}article h3{{font-size:17px}}textarea{{box-sizing:border-box;width:100%;height:180px;background:#101010;color:#eee;padding:10px;border:1px solid #555}}
-</style></head><body><header><div class="gold">MAHLIKA</div><h1>Global Financial News</h1><div class="muted">Understand the World. Follow the Markets.</div></header>
-<main><section class="panel"><h2>Control Center</h2><p class="muted">Free local starter · public GDELT news discovery · local SQLite archive</p>
-<form method="post" action="/collect"><button>Collect now</button></form><p class="gold">{esc(message)}</p>
-<p class="muted">Saved stories: {len(rows)} · Scheduled collection: {'On' if C.get('auto_collect') else 'Off'} · Social auto-publishing: Not connected</p>
-<p class="muted">Headlines and links only. Source verification is required. This is not a live market-price feed.</p></section>
-<section class="panel"><h2>Latest stories</h2>{items or '<p>No stories yet. Click Collect now.</p>'}</section>
-<p class="muted">For information and education only. Not investment advice.</p></main></body></html>"""
-
+*{{box-sizing:border-box}}table{{width:100%;border-collapse:collapse;margin:8px 0}}th,td{{text-align:left;padding:8px;border-bottom:1px solid #39342a}}select{{background:#101010;color:#eee;padding:9px;border:1px solid #555;border-radius:6px;max-width:100%}}body{{background:#101010;color:#f5f1e8;font:15px Arial;margin:0;line-height:1.5}}
+header{{padding:22px max(18px,calc((100% - 1080px)/2));background:#191919;border-bottom:1px solid #b49350}}
+main{{max-width:1080px;margin:22px auto;padding:0 16px}}.gold,a,summary{{color:#dfc27b}}.brand{{letter-spacing:5px;color:#dfc27b;font-weight:bold}}
+.panel,article{{background:#191919;border:1px solid #39342a;border-radius:10px;padding:16px;margin-bottom:14px}}
+button{{background:#d0ae66;color:#17130b;border:0;border-radius:6px;padding:10px 13px;font-weight:bold;cursor:pointer;margin:5px 5px 5px 0}}
+textarea{{width:100%;min-height:190px;background:#101010;color:#eee;padding:12px;border:1px solid #555;border-radius:6px;font:14px/1.5 Arial}}
+small,.muted{{color:#b9b2a5}}article h3{{font-size:17px}}.notice{{color:#f3d58d}}.stats{{display:flex;gap:12px;flex-wrap:wrap}}.stat{{background:#24211b;padding:10px 14px;border-radius:8px}}
+</style></head><body><header><div class="brand">MAHLIKA</div><h1>Global Financial News Desk</h1><div class="muted">Understand the World. Follow the Markets.</div></header>
+<main>{msg}<section class="panel"><h2>Control center</h2><p class="muted">Local editorial workspace · public source discovery · local SQLite archive</p>
+<form method="post" action="/collect"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}"><button>Collect latest news now</button></form>
+<div class="stats"><span class="stat">Stories: {len(articles)}</span><span class="stat">Drafts: {counts["draft"]}</span><span class="stat">In review: {counts["review"]}</span><span class="stat">Approved: {counts["approved"]}</span></div>
+<p class="muted">Auto-collection: {"On" if C.get("auto_collect") else "Off"} · Interval: {int(C.get("refresh_minutes",30))} minutes · Social publishing: OFF until official account setup and tests.</p>
+<p class="muted">GDELT is discovery, not verification. Review each original source. No trading execution is provided.</p></section>
+<section class="panel"><h2>Public reference data</h2>
+<form method="post" action="/market-refresh"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}"><button>Refresh public data</button></form>
+{sync_html}
+<h3>Foreign exchange reference rates</h3><p class="muted">USD base · Frankfurter multi-provider reference rates · not live broker quotes or executable prices.</p>
+<table><thead><tr><th>Pair</th><th>Reference rate</th><th>Rate date</th></tr></thead><tbody>{fx_html or '<tr><td colspan="3">No rates loaded yet. Use Refresh public data.</td></tr>'}</tbody></table>
+<h3>Selected metal and digital-asset reference rates</h3><p class="muted">Dated Frankfurter reference data · USD per troy ounce for gold/silver; USD per unit for supported digital assets. Not live exchange quotes or executable prices. Availability depends on provider coverage.</p>
+<table><thead><tr><th>Asset</th><th>Pair</th><th>Reference rate</th><th>Unit</th><th>Rate date</th></tr></thead><tbody>{asset_html or '<tr><td colspan="5">No supported asset references loaded.</td></tr>'}</tbody></table>
+<h3>US economic release calendar</h3><p class="muted">Official BLS iCalendar feed · event times shown in the source timezone · PFEI identifies a designated Principal Federal Economic Indicator. This is a US-only calendar, not a global calendar.</p>
+<table><thead><tr><th>Scheduled time</th><th>Timezone</th><th>Release</th><th>Class</th><th>Status</th></tr></thead><tbody>{calendar_html or '<tr><td colspan="5">No upcoming BLS events loaded yet. Use Refresh public data.</td></tr>'}</tbody></table>
+<p class="muted">US Bureau of Labor Statistics schedule: <a href="https://www.bls.gov/schedule/" target="_blank" rel="noopener noreferrer">official source</a>. Event times may be revised by the publisher.</p>
+<p class="muted">Values retain provider observation periods. Reference rates and historical macro observations must not be described as real-time market prices.</p></section>
+<section class="panel"><h2>Recent system activity</h2><ul>{events_html or '<li>No activity logged yet.</li>'}</ul></section>
+<section><h2>Editorial queue</h2>{draft_html or '<p class="muted">No drafts yet. Create a draft from a story below.</p>'}</section>
+<section><h2>Latest source discoveries</h2>{article_html or '<p class="muted">No stories collected yet. Select Collect latest news now.</p>'}</section>
+<p class="muted">MAHLIKA is an educational financial-media project. For information and education only; not investment advice.</p></main></body></html>"""
 class Handler(BaseHTTPRequestHandler):
+    def send_page(self,message="",status=200):
+        token=""
+        for part in self.headers.get("Cookie","").split(";"):
+            key,sep,value=part.strip().partition("=")
+            if sep and key=="mahlika_csrf": token=value
+        new_cookie=not (token and 24 <= len(token) <= 64 and all(ch.isalnum() or ch in "-_" for ch in token))
+        if new_cookie: token=secrets.token_urlsafe(24)
+        body=page(message,token).encode("utf-8"); self.send_response(status)
+        self.send_header("Content-Type","text/html; charset=utf-8"); self.send_header("Content-Length",str(len(body)))
+        self.send_header("X-Content-Type-Options","nosniff"); self.send_header("Referrer-Policy","no-referrer")
+        self.send_header("Cache-Control","no-store")
+        self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+        self.send_header("X-Frame-Options","DENY")
+        self.send_header("Cross-Origin-Resource-Policy","same-origin")
+        if new_cookie:
+            self.send_header("Set-Cookie","mahlika_csrf="+token+"; HttpOnly; SameSite=Strict; Path=/")
+        self.end_headers(); self.wfile.write(body)
+    def form(self):
+        raw_length=self.headers.get("Content-Length","0")
+        if not raw_length.isdigit() or int(raw_length)>20000:
+            raise ValueError("Invalid or oversized form submission.")
+        data=urllib.parse.parse_qs(self.rfile.read(int(raw_length)).decode("utf-8","replace"))
+        return {k:v[0] for k,v in data.items()}
+    def csrf_valid(self,form):
+        cookie=""
+        for part in self.headers.get("Cookie","").split(";"):
+            key,sep,value=part.strip().partition("=")
+            if sep and key=="mahlika_csrf": cookie=value
+        submitted=form.get("csrf_token","")
+        host=self.headers.get("Host","").split(":")[0].strip("[]").lower()
+        if host not in ("127.0.0.1","localhost","::1"): return False
+        origin=self.headers.get("Origin")
+        if origin and origin not in ("http://"+self.headers.get("Host",""),): return False
+        return bool(cookie and submitted and secrets.compare_digest(cookie,submitted))
     def do_GET(self):
-        if self.path != "/": self.send_error(404); return
-        body = render().encode()
-        self.send_response(200); self.send_header("Content-Type","text/html; charset=utf-8")
-        self.send_header("Content-Length",str(len(body))); self.end_headers(); self.wfile.write(body)
+        if self.path!="/": self.send_error(404); return
+        self.send_page()
     def do_POST(self):
-        if self.path != "/collect": self.send_error(404); return
-        n, errors = collect()
-        msg = f"Collection finished: {n} new stories saved."
-        if errors: msg += f" {len(errors)} category request(s) failed; retry later."
-        body = render(msg).encode()
-        self.send_response(200); self.send_header("Content-Type","text/html; charset=utf-8")
-        self.send_header("Content-Length",str(len(body))); self.end_headers(); self.wfile.write(body)
-    def log_message(self, fmt, *args): print("[MAHLIKA]", fmt % args)
-
+        if self.path not in ("/collect","/draft","/save","/market-refresh"): self.send_error(404); return
+        try:
+            f=self.form()
+            if not self.csrf_valid(f):
+                self.send_page("Request rejected by local security check. Reload the dashboard and try again.",403); return
+            if self.path=="/collect":
+                n,errors=collect(); msg=f"Collection complete: {n} new stories. {len(errors)} source issue(s)."
+            elif self.path=="/market-refresh":
+                result=refresh_public_data(force=True)
+                msg=f"Public data refresh: {result['fx']} FX rates, {result['assets']} asset references, {result['macro']} macro observations, {result.get('calendar',0)} calendar events; {len(result['errors'])} issue(s)."
+            else:
+                if self.path=="/draft":
+                    did=create_draft(int(f.get("article_id","0")),f.get("format_type","news_brief")); msg=f"Draft #{did} created. Edit it in the editorial queue."
+                else:
+                    did=int(f.get("draft_id","0")); set_draft(did,f.get("status","draft"),f.get("body","")); msg=f"Draft #{did} saved as {f.get('status','draft')}."
+            self.send_page(msg)
+        except Exception as e:
+            event("ERROR",str(e)); self.send_page("Action could not be completed: "+str(e)[:180],400)
+    def log_message(self,fmt,*args): print("[MAHLIKA]",fmt%args)
 def scheduler():
     while True:
-        if C.get("auto_collect", True):
+        if C.get("auto_collect",True):
             try:
-                n, errors = collect()
-                print(f"[MAHLIKA] Scheduled: {n} new stories; {len(errors)} request issue(s).")
-            except Exception as e: print("[MAHLIKA] Error:", e)
-        time.sleep(max(5, int(C.get("refresh_minutes", 30))) * 60)
-
-if __name__ == "__main__":
-    connect().close()
-    if C.get("auto_collect", True):
-        threading.Thread(target=scheduler, daemon=True).start()
-    host, port = C.get("host", "127.0.0.1"), int(C.get("port", 8765))
+                n,errors=collect(); print(f"[MAHLIKA] Scheduled collection: {n} new stories, {len(errors)} source issue(s).")
+            except Exception as e: event("ERROR",str(e))
+        if C.get("auto_refresh_public_data",True):
+            try:
+                refresh_public_data(force=False)
+            except Exception as e: event("ERROR","Scheduled public-data refresh failed: "+str(e))
+        time.sleep(max(5,int(C.get("refresh_minutes",30)))*60)
+if __name__=="__main__":
+    db_connect().close()
+    if C.get("auto_collect",True) or C.get("auto_refresh_public_data",True): threading.Thread(target=scheduler,daemon=True).start()
+    host,port=C.get("host","127.0.0.1"),int(C.get("port",8765))
     print(f"MAHLIKA running at http://{host}:{port} — Ctrl+C to stop")
-    ThreadingHTTPServer((host, port), Handler).serve_forever()
+    ThreadingHTTPServer((host,port),Handler).serve_forever()

@@ -1,33 +1,85 @@
 # MAHLIKA Global Media System
 
-A free-first, local Windows starter for collecting global financial-news headlines and preparing editable drafts.
+**Brand:** MAHLIKA (pronounced “Malika”)  
+**Tagline:** Understand the World. Follow the Markets.  
+**Visual identity:** premium black, gold and white  
+**Purpose:** global financial news and financial literacy
 
-## Quick start
-1. Download or clone this repository to your Windows computer.
-2. Install Python 3.10 or newer and enable **Add Python to PATH**.
-3. Double-click `SETUP_MAHLIKA.bat` once.
+## Project status
+
+This repository is the working source for the free-first MAHLIKA local editorial desk. The current build is a local news discovery and editorial workflow, not yet a fully connected social-media publishing service.
+
+### Included in this build
+- Python standard-library application; no pip packages or paid API key required.
+- Local dashboard at http://127.0.0.1:8765.
+- GDELT headline discovery across global finance, crypto, forex, stocks, commodities and central-bank topics.
+- Nine official RSS feeds covering central banks, US statistical releases, US energy releases and BIS publications.
+- URL deduplication and local SQLite storage.
+- Automatic news collection every 30 minutes while the app is running.
+- Dated USD-base FX reference rates from Frankfurter v2 (not live broker quotes).
+- A separate Frankfurter reference panel for gold, silver and selected digital assets, with date, unit and provider coverage labels (not live exchange quotes).
+- Selected US CPI and unemployment observations from the public BLS API.
+- Upcoming US BLS economic release events from its official iCalendar feed.
+- Editable editorial drafts with source attribution and an educational disclaimer.
+- Editorial workflow: draft, review, approved, rejected.
+- Local-only default binding and Git-ignored database.
+- Editorial, security and publishing setup documentation.
+- Automated parser, database, request-security and integration tests across Python 3.10–3.13.
+
+### Not yet connected / not to be represented as complete
+- YouTube, Instagram, Facebook, X, TikTok or Telegram publishing.
+- Social account OAuth, app review, tokens or channel permissions.
+- Automated AI writing or fact verification.
+- Live broker/exchange quotes across global stocks, forex, crypto or commodities.
+- A comprehensive global economic calendar (the current calendar integration is US BLS only).
+- A hosted public website or cloud scheduler.
+- Performance analytics from social accounts.
+
+Publishing is intentionally disabled. A social integration needs the user's account setup, platform-specific authorization, testing and explicit approval. Do not commit credentials to GitHub.
+
+## Run on Windows
+
+1. Install Python 3.10 or newer and enable **Add Python to PATH**.
+2. Download the repository ZIP or clone it to a folder.
+3. Double-click `SETUP_MAHLIKA.bat`.
 4. Double-click `START_MAHLIKA.bat`.
-5. Open http://127.0.0.1:8765 and select **Collect now**.
+5. Open http://127.0.0.1:8765 in the same computer's browser.
+6. Select **Collect latest news now** or let the scheduled collector run.
+7. Select **Refresh public data** to load currency references, supported metal/digital-asset references, selected US macro indicators and the US BLS release calendar. Public data refreshes automatically on its configured cadence while the app is running.
 
-## Included now
-- Public GDELT headline discovery across six categories.
-- Duplicate URL filtering and local SQLite storage.
-- Automatic collection every 30 minutes while the application remains running.
-- Basic editable MAHLIKA draft text with source links.
-- Local-only web dashboard.
+The computer must remain on and the application must remain open for local scheduled collection. Closing the terminal stops it.
 
-## Free-use and safety notes
-- Python standard library only; no pip packages or API keys needed for this starter.
-- GDELT availability and usage policies apply. Internet connection required.
-- Headlines and links are not full-article republication rights and are not independently fact-checked.
-- This starter does not yet provide dependable live prices, AI generation, or social publishing.
-- Social auto-publishing remains disabled until official account integrations, permissions, testing and safeguards are configured. Never commit access tokens or passwords to this repository.
-- This app binds to 127.0.0.1 and is not a public website. Keep the terminal open while it runs.
-- For information and education only; not investment advice.
+## Run tests
 
-## Next development milestones
-1. Add permitted public market-data sources.
-2. Add economic-calendar feeds.
-3. Improve source validation and editorial queue.
-4. Add official social-platform integrations and approval controls.
-5. Add local analytics and optional cloud deployment only if a genuinely free option is available.
+From the repository folder:
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+## Files
+- `app.py` — local dashboard, GDELT/RSS collectors, SQLite database, public data panels and editorial queue.
+- `market_data.py` — Frankfurter FX reference rates and selected BLS historical indicators.
+- `economic_calendar.py` — official BLS iCalendar parser and feed adapter.
+- `config.json` — collection schedule and public source configuration.
+- `tests/` — automated core tests.
+- `EDITORIAL_STANDARDS.md` — editorial and financial-content rules.
+- `SOURCES.md` — official feed register and source verification rules.
+- `DATA_PROVIDER_PLAN.md` — market-data providers, free-tier constraints and data-quality rules.
+- `ECONOMIC_CALENDAR.md` — official macro calendar sources, timezone and event requirements.
+- `CONTENT_TEMPLATES.md` — reusable newsroom and YouTube content structures.
+- `SYSTEM_ARCHITECTURE.md` — system layers, constraints and release boundaries.
+- `INTEGRATION_STATUS.md` — platform-specific connection prerequisites.
+- `OPERATIONS.md` — local run, backup, restore and troubleshooting.
+- `RELEASE_CHECKLIST.md` — pre-release quality gates.
+- `PUBLISHING.md` — official social integration rollout and credential requirements.
+- `SECURITY.md` — local security and secret-handling notes.
+- `.env.example` — placeholders only; never add real credentials.
+
+## Editorial and financial-content policy
+
+Headlines are discovery leads, not verified facts. Read and attribute the original report, check important claims, and obtain human editorial approval. Do not republish full articles or media without permission. MAHLIKA content is for information and education only; not investment advice. This system does not execute trades or provide personalized investment recommendations.
+
+## Free-first principle
+
+The current local build uses Python's standard library and public discovery endpoints. Public endpoints can change, impose limits, or become unavailable. No paid service is silently enabled. Review each provider's terms before production use.
