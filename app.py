@@ -1,5 +1,6 @@
 """MAHLIKA local editorial desk. Python standard library only; no financial execution."""
 import html, json, os, secrets, sqlite3, threading, time, urllib.parse, urllib.request, urllib.error, xml.etree.ElementTree as ET
+import market_data
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -9,7 +10,7 @@ CFG = os.path.join(ROOT, "config.json")
 DEFAULT = {
     "host": "127.0.0.1", "port": 8765, "refresh_minutes": 30,
     "auto_collect": True, "auto_publish": False, "max_articles_per_category": 15,
-    "request_timeout_seconds": 20,
+    "request_timeout_seconds": 20, "market_data_refresh_hours": 12,
     "categories": {
         "Global Finance": '"finance" OR "financial markets" OR economy',
         "Crypto": "cryptocurrency OR bitcoin OR ethereum",
@@ -35,6 +36,7 @@ def now(): return datetime.now(timezone.utc).isoformat()
 def db_connect():
     db = sqlite3.connect(DB, timeout=20)
     db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys=ON")
     db.execute("""CREATE TABLE IF NOT EXISTS articles(
       id INTEGER PRIMARY KEY, url TEXT UNIQUE NOT NULL, title TEXT NOT NULL,
       source TEXT, published TEXT, category TEXT, collected TEXT NOT NULL,
@@ -46,6 +48,15 @@ def db_connect():
       FOREIGN KEY(article_id) REFERENCES articles(id))""")
     db.execute("""CREATE TABLE IF NOT EXISTS events(
       id INTEGER PRIMARY KEY, created TEXT NOT NULL, level TEXT NOT NULL, message TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS fx_rates(
+      base TEXT NOT NULL, quote TEXT NOT NULL, rate REAL NOT NULL, rate_date TEXT NOT NULL,
+      provider TEXT NOT NULL, source_url TEXT NOT NULL, data_type TEXT NOT NULL,
+      fetched_at TEXT NOT NULL, PRIMARY KEY(base, quote))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS macro_indicators(
+      series_id TEXT PRIMARY KEY, label TEXT NOT NULL, unit TEXT NOT NULL, value REAL NOT NULL,
+      period TEXT NOT NULL, observation_year INTEGER NOT NULL, observation_period TEXT NOT NULL,
+      footnote TEXT DEFAULT '', provider TEXT NOT NULL, source_url TEXT NOT NULL,
+      data_type TEXT NOT NULL, fetched_at TEXT NOT NULL)""")
     db.commit()
     return db
 def event(level, message):
@@ -110,21 +121,42 @@ def collect():
         event("INFO",f"Collection finished: {a+b} new items; {len(e+f)} source errors.")
         return a+b,e+f
     finally: db.close()
-def make_draft(article):
+def make_draft(article, format_type="news_brief"):
     title=article["title"]; source=article["source"]; url=article["url"]; category=article["category"]
-    return (f"MAHLIKA | {category.upper()}\n\n{title}\n\n"
-      "What happened:\n[Summarise only after reading and verifying the original source.]\n\n"
-      "Why it matters:\n[Explain the context neutrally. Distinguish confirmed facts from analysis.]\n\n"
-      f"Source: {source}\nOriginal report: {url}\n\n"
-      "MAHLIKA — Understand the World. Follow the Markets.\n"
+    common=(f"MAHLIKA | {category.upper()}\\n\\n{title}\\n\\n")
+    templates={
+      "news_brief": common +
+        "What happened:\\n[Summarise only after reading and verifying the original source.]\\n\\n"
+        "Why it matters:\\n[Explain the context neutrally. Separate facts from analysis.]\\n\\n"
+        "What remains unclear:\\n[Note missing context or uncertainty.]\\n\\n",
+      "social_caption": common +
+        "[Write a concise, factual summary in original wording after checking the linked report.]\\n\\n"
+        "Key context: [One useful, neutral point.]\\n"
+        "Read more: [Keep the original source link.]\\n\\n",
+      "youtube_script": common +
+        "Opening:\\n[Introduce the development without sensationalism.]\\n\\n"
+        "What happened:\\n[Explain the verified facts and date.]\\n\\n"
+        "Why it matters:\\n[Explain the wider context in plain language.]\\n\\n"
+        "Important caveat:\\n[State what is uncertain or not yet known.]\\n\\n"
+        "Closing:\\nUnderstand the World. Follow the Markets.\\n\\n",
+      "explainer": common +
+        "The key question:\\n[State the question viewers need answered.]\\n\\n"
+        "Background:\\n[Add independently verified context.]\\n\\n"
+        "What this could mean:\\n[Explain possible broad implications without predicting outcomes.]\\n\\n"
+        "What we do not know:\\n[Explain the limits of available information.]\\n\\n"
+    }
+    if format_type not in templates: raise ValueError("Unknown editorial format.")
+    return (templates[format_type] +
+      f"Source: {source}\\nOriginal report: {url}\\n\\n"
+      "MAHLIKA — Understand the World. Follow the Markets.\\n"
       "For information and education only. Not investment advice.")
-def create_draft(article_id):
+def create_draft(article_id, format_type="news_brief"):
     db=db_connect(); a=db.execute("SELECT * FROM articles WHERE id=?",(article_id,)).fetchone()
     if not a: db.close(); raise ValueError("Story not found.")
-    body=make_draft(a)
+    body=make_draft(a,format_type)
     cur=db.execute("INSERT INTO drafts(article_id,title,body,channel,status,created,updated) VALUES(?,?,?,?,?,?,?)",
-      (article_id,a["title"],body,"manual","draft",now(),now()))
-    db.commit(); did=cur.lastrowid; db.close(); event("INFO",f"Draft #{did} created from story #{article_id}."); return did
+      (article_id,a["title"],body,format_type,"draft",now(),now()))
+    db.commit(); did=cur.lastrowid; db.close(); event("INFO",f"{format_type} draft #{did} created from story #{article_id}."); return did
 def set_draft(draft_id,status,body=None):
     if status not in ("draft","review","approved","rejected"): raise ValueError("Invalid editorial status.")
     db=db_connect(); row=db.execute("SELECT * FROM drafts WHERE id=?",(draft_id,)).fetchone()
@@ -132,17 +164,77 @@ def set_draft(draft_id,status,body=None):
     newbody=(body if body is not None else row["body"])[:12000]
     db.execute("UPDATE drafts SET status=?,body=?,updated=? WHERE id=?",(status,newbody,now(),draft_id))
     db.commit(); db.close(); event("INFO",f"Draft #{draft_id} moved to {status}.")
+def _table_is_due(table, refresh_hours):
+    result=rows(f"SELECT MAX(fetched_at) AS latest FROM {table}")
+    latest=result[0]["latest"] if result else None
+    if not latest: return True
+    try:
+        stamp=datetime.fromisoformat(latest)
+        if stamp.tzinfo is None: stamp=stamp.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc)-stamp).total_seconds() >= max(1,int(refresh_hours))*3600
+    except (TypeError,ValueError):
+        return True
+
+def refresh_public_data(force=False):
+    """Refresh free reference FX and selected official US macro series independently."""
+    result={"fx":0,"macro":0,"skipped":[],"errors":[]}
+    refresh_hours=int(C.get("market_data_refresh_hours",12))
+    jobs=[
+      ("fx","fx_rates",market_data.fetch_fx_rates,refresh_hours),
+      ("macro","macro_indicators",market_data.fetch_bls_indicators,max(24,refresh_hours))
+    ]
+    for name,table,fetcher,hours in jobs:
+        if not force and not _table_is_due(table,hours):
+            result["skipped"].append(name); continue
+        try:
+            records=fetcher()
+            stamp=market_data.fetched_at()
+            db=db_connect()
+            if name=="fx":
+                for item in records:
+                    db.execute("""INSERT INTO fx_rates(base,quote,rate,rate_date,provider,source_url,data_type,fetched_at)
+                      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(base,quote) DO UPDATE SET
+                      rate=excluded.rate,rate_date=excluded.rate_date,provider=excluded.provider,
+                      source_url=excluded.source_url,data_type=excluded.data_type,fetched_at=excluded.fetched_at""",
+                      (item["base"],item["quote"],item["rate"],item["rate_date"],item["provider"],item["source_url"],item["data_type"],stamp))
+            else:
+                for item in records:
+                    db.execute("""INSERT INTO macro_indicators(series_id,label,unit,value,period,observation_year,
+                      observation_period,footnote,provider,source_url,data_type,fetched_at)
+                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(series_id) DO UPDATE SET
+                      label=excluded.label,unit=excluded.unit,value=excluded.value,period=excluded.period,
+                      observation_year=excluded.observation_year,observation_period=excluded.observation_period,
+                      footnote=excluded.footnote,provider=excluded.provider,source_url=excluded.source_url,
+                      data_type=excluded.data_type,fetched_at=excluded.fetched_at""",
+                      (item["series_id"],item["label"],item["unit"],item["value"],str(item["period"]),
+                       item["observation_year"],item["observation_period"],item["footnote"],item["provider"],
+                       item["source_url"],item["data_type"],stamp))
+            db.commit(); db.close(); result[name]=len(records)
+        except Exception as e:
+            result["errors"].append(name+": "+str(e)[:200])
+            event("ERROR",name+" data refresh failed: "+str(e)[:300])
+    if result["fx"] or result["macro"]:
+        event("INFO",f"Public data refresh: {result['fx']} FX rates and {result['macro']} macro observations updated.")
+    return result
+
 def rows(query,args=()):
     db=db_connect(); out=db.execute(query,args).fetchall(); db.close(); return out
 def esc(v): return html.escape(str(v or ""),quote=True)
 def page(message="", csrf_token=""):
     articles=rows("SELECT * FROM articles ORDER BY collected DESC LIMIT 100")
     drafts=rows("SELECT d.*,a.source,a.url FROM drafts d LEFT JOIN articles a ON a.id=d.article_id ORDER BY d.updated DESC LIMIT 100")
+    fx_rates=rows("SELECT * FROM fx_rates ORDER BY quote")
+    macro_rows=rows("SELECT * FROM macro_indicators ORDER BY label")
+    recent_events=rows("SELECT * FROM events ORDER BY id DESC LIMIT 5")
+    fx_html="".join(f'<tr><td>{esc(x["base"]+"/"+x["quote"])}</td><td>{float(x["rate"]):,.5f}</td><td>{esc(x["rate_date"])}</td></tr>' for x in fx_rates)
+    macro_html="".join(f'<tr><td>{esc(x["label"])}</td><td>{float(x["value"]):,.3f} {esc(x["unit"])}</td><td>{esc(x["period"])}</td><td>{esc(x["footnote"] or "—")}</td></tr>' for x in macro_rows)
+    events_html="".join(f'<li><small>{esc(x["created"])} · {esc(x["level"])}</small> {esc(x["message"])}</li>' for x in recent_events)
     counts={s:sum(1 for d in drafts if d["status"]==s) for s in ("draft","review","approved","rejected")}
     article_html="".join(
       f'<article><small>{esc(a["category"])} · {esc(a["source"])} · {esc(a["published"] or "Date unavailable")}</small>'
       f'<h3>{esc(a["title"])}</h3><a target="_blank" rel="noopener noreferrer" href="{esc(a["url"])}">Read original source</a>'
-      f'<form method="post" action="/draft"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}"><input type="hidden" name="article_id" value="{a["id"]}"><button>Create editorial draft</button></form></article>'
+      f'<form method="post" action="/draft"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}"><input type="hidden" name="article_id" value="{a["id"]}">'
+      f'<select name="format_type"><option value="news_brief">News brief</option><option value="social_caption">Social caption</option><option value="youtube_script">YouTube script</option><option value="explainer">Explainer</option></select><button>Create draft</button></form></article>'
       for a in articles)
     draft_html=""
     for d in drafts:
@@ -157,7 +249,7 @@ def page(message="", csrf_token=""):
     msg=f'<p class="notice">{esc(message)}</p>' if message else ""
     return f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MAHLIKA Control Center</title><style>
-*{{box-sizing:border-box}}body{{background:#101010;color:#f5f1e8;font:15px Arial;margin:0;line-height:1.5}}
+*{{box-sizing:border-box}}table{{width:100%;border-collapse:collapse;margin:8px 0}}th,td{{text-align:left;padding:8px;border-bottom:1px solid #39342a}}select{{background:#101010;color:#eee;padding:9px;border:1px solid #555;border-radius:6px;max-width:100%}}body{{background:#101010;color:#f5f1e8;font:15px Arial;margin:0;line-height:1.5}}
 header{{padding:22px max(18px,calc((100% - 1080px)/2));background:#191919;border-bottom:1px solid #b49350}}
 main{{max-width:1080px;margin:22px auto;padding:0 16px}}.gold,a,summary{{color:#dfc27b}}.brand{{letter-spacing:5px;color:#dfc27b;font-weight:bold}}
 .panel,article{{background:#191919;border:1px solid #39342a;border-radius:10px;padding:16px;margin-bottom:14px}}
@@ -169,7 +261,15 @@ small,.muted{{color:#b9b2a5}}article h3{{font-size:17px}}.notice{{color:#f3d58d}
 <form method="post" action="/collect"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}"><button>Collect latest news now</button></form>
 <div class="stats"><span class="stat">Stories: {len(articles)}</span><span class="stat">Drafts: {counts["draft"]}</span><span class="stat">In review: {counts["review"]}</span><span class="stat">Approved: {counts["approved"]}</span></div>
 <p class="muted">Auto-collection: {"On" if C.get("auto_collect") else "Off"} · Interval: {int(C.get("refresh_minutes",30))} minutes · Social publishing: OFF until official account setup and tests.</p>
-<p class="muted">GDELT is discovery, not verification. Review each original source. No live market prices or trading execution are provided.</p></section>
+<p class="muted">GDELT is discovery, not verification. Review each original source. No trading execution is provided.</p></section>
+<section class="panel"><h2>Public reference data</h2>
+<form method="post" action="/market-refresh"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}"><button>Refresh public data</button></form>
+<h3>Foreign exchange reference rates</h3><p class="muted">USD base · Frankfurter multi-provider reference rates · not live broker quotes or executable prices.</p>
+<table><thead><tr><th>Pair</th><th>Reference rate</th><th>Rate date</th></tr></thead><tbody>{fx_html or '<tr><td colspan="3">No rates loaded yet. Use Refresh public data.</td></tr>'}</tbody></table>
+<h3>US macro indicators</h3><p class="muted">US Bureau of Labor Statistics historical observations · not global coverage.</p>
+<table><thead><tr><th>Indicator</th><th>Value</th><th>Observation period</th><th>Footnote</th></tr></thead><tbody>{macro_html or '<tr><td colspan="4">No macro observations loaded yet.</td></tr>'}</tbody></table>
+<p class="muted">Values retain provider observation dates. Refresh time is logged locally. Reference rates and historical macro observations must not be described as real-time market prices.</p></section>
+<section class="panel"><h2>Recent system activity</h2><ul>{events_html or '<li>No activity logged yet.</li>'}</ul></section>
 <section><h2>Editorial queue</h2>{draft_html or '<p class="muted">No drafts yet. Create a draft from a story below.</p>'}</section>
 <section><h2>Latest source discoveries</h2>{article_html or '<p class="muted">No stories collected yet. Select Collect latest news now.</p>'}</section>
 <p class="muted">MAHLIKA is an educational financial-media project. For information and education only; not investment advice.</p></main></body></html>"""
@@ -203,16 +303,19 @@ class Handler(BaseHTTPRequestHandler):
         if self.path!="/": self.send_error(404); return
         self.send_page()
     def do_POST(self):
-        if self.path not in ("/collect","/draft","/save"): self.send_error(404); return
+        if self.path not in ("/collect","/draft","/save","/market-refresh"): self.send_error(404); return
         try:
             f=self.form()
             if not self.csrf_valid(f):
                 self.send_page("Request rejected by local security check. Reload the dashboard and try again.",403); return
             if self.path=="/collect":
                 n,errors=collect(); msg=f"Collection complete: {n} new stories. {len(errors)} source issue(s)."
+            elif self.path=="/market-refresh":
+                result=refresh_public_data(force=True)
+                msg=f"Public data refresh: {result['fx']} FX rates, {result['macro']} macro observations; {len(result['errors'])} issue(s)."
             else:
                 if self.path=="/draft":
-                    did=create_draft(int(f.get("article_id","0"))); msg=f"Draft #{did} created. Edit it in the editorial queue."
+                    did=create_draft(int(f.get("article_id","0")),f.get("format_type","news_brief")); msg=f"Draft #{did} created. Edit it in the editorial queue."
                 else:
                     did=int(f.get("draft_id","0")); set_draft(did,f.get("status","draft"),f.get("body","")); msg=f"Draft #{did} saved as {f.get('status','draft')}."
             self.send_page(msg)
@@ -225,6 +328,9 @@ def scheduler():
             try:
                 n,errors=collect(); print(f"[MAHLIKA] Scheduled collection: {n} new stories, {len(errors)} source issue(s).")
             except Exception as e: event("ERROR",str(e))
+            try:
+                refresh_public_data(force=False)
+            except Exception as e: event("ERROR","Scheduled public-data refresh failed: "+str(e))
         time.sleep(max(5,int(C.get("refresh_minutes",30)))*60)
 if __name__=="__main__":
     db_connect().close()
