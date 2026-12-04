@@ -98,7 +98,7 @@ def parse_ics(text, default_tz=DEFAULT_BLS_TZ):
         key, params, value = _parse_property(line)
         if key == "DTSTART":
             current[key] = (value, params)
-        elif key in ("SUMMARY", "DESCRIPTION", "UID"):
+        elif key in ("SUMMARY", "DESCRIPTION", "UID", "STATUS"):
             current[key] = value
     return events
 
