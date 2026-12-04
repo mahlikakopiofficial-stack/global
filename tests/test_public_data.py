@@ -59,6 +59,45 @@ class PublicDataIntegrationTests(unittest.TestCase):
         self.assertEqual(app.rows("SELECT value FROM macro_indicators")[0]["value"], 4.1)
         self.assertEqual(app.rows("SELECT status FROM calendar_events")[0]["status"], "CONFIRMED")
 
+    def test_migrates_legacy_calendar_database(self):
+        legacy_path = os.path.join(self.temp.name, "legacy.db")
+        import sqlite3
+        db = sqlite3.connect(legacy_path)
+        db.execute("""CREATE TABLE calendar_events(
+            uid TEXT PRIMARY KEY, summary TEXT NOT NULL, start_utc TEXT NOT NULL,
+            start_local TEXT NOT NULL, timezone TEXT NOT NULL, country TEXT NOT NULL,
+            classification TEXT NOT NULL, description TEXT DEFAULT '',
+            source TEXT NOT NULL, source_url TEXT NOT NULL, fetched_at TEXT NOT NULL)""")
+        db.commit()
+        db.close()
+
+        current_db = app.DB
+        try:
+            app.DB = legacy_path
+            migrated = app.db_connect()
+            columns = {row[1] for row in migrated.execute("PRAGMA table_info(calendar_events)")}
+            migrated.close()
+        finally:
+            app.DB = current_db
+
+        self.assertIn("status", columns)
+        self.assertIn("event_url", columns)
+
+    def test_calendar_refresh_removes_withdrawn_items(self):
+        replacement = dict(self.fake_calendar()[0])
+        replacement["uid"] = "test-event-2"
+        replacement["summary"] = "Replacement release"
+        with patch.object(app.market_data, "fetch_fx_rates", side_effect=self.fake_fx), \
+             patch.object(app.market_data, "fetch_bls_indicators", side_effect=self.fake_macro), \
+             patch.object(app.economic_calendar, "fetch_bls_calendar",
+                          side_effect=[self.fake_calendar(), [replacement]]):
+            app.refresh_public_data(force=True)
+            second = app.refresh_public_data(force=True)
+
+        rows = app.rows("SELECT uid FROM calendar_events ORDER BY uid")
+        self.assertEqual([row["uid"] for row in rows], ["test-event-2"])
+        self.assertEqual(second["calendar"], 1)
+
     def test_force_refresh_does_not_bypass_bls_daily_cooldown(self):
         with patch.object(app.market_data, "fetch_fx_rates", side_effect=self.fake_fx) as fx, \
              patch.object(app.market_data, "fetch_bls_indicators", side_effect=self.fake_macro) as macro, \
