@@ -278,7 +278,9 @@ def refresh_public_data(force=False):
             else:
                 # A valid non-empty provider response is authoritative: remove withdrawn future items
                 # before replacing this provider's snapshot, inside the same SQLite transaction.
-                db.execute("DELETE FROM calendar_events WHERE source=?", ("US Bureau of Labor Statistics",))
+                provider_names={item.get("source","") for item in records if item.get("source")}
+                for provider_name in provider_names:
+                    db.execute("DELETE FROM calendar_events WHERE source=?", (provider_name,))
                 for item in records:
                     db.execute("""INSERT INTO calendar_events(uid,summary,start_utc,start_local,timezone,country,
                       classification,status,description,event_url,source,source_url,fetched_at)
