@@ -5,6 +5,7 @@
   "auto_collect": true,
   "auto_publish": false,
   "max_articles_per_category": 15,
+  "request_timeout_seconds": 20,
   "categories": {
     "Global Finance": "\"finance\" OR \"financial markets\" OR economy",
     "Crypto": "cryptocurrency OR bitcoin OR ethereum",
@@ -12,5 +13,22 @@
     "Stocks": "stock market OR shares OR equities",
     "Commodities": "gold price OR oil price OR commodities",
     "Central Banks": "central bank OR interest rates OR monetary policy"
-  }
+  },
+  "rss_feeds": [
+    {
+      "name": "Federal Reserve",
+      "url": "https://www.federalreserve.gov/feeds/press_all.xml",
+      "category": "Central Banks"
+    },
+    {
+      "name": "European Central Bank",
+      "url": "https://www.ecb.europa.eu/rss/press.html",
+      "category": "Central Banks"
+    },
+    {
+      "name": "Bank of England",
+      "url": "https://www.bankofengland.co.uk/rss/news",
+      "category": "Central Banks"
+    }
+  ]
 }
