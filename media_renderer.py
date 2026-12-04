@@ -74,10 +74,12 @@ def build_video_slides(package: dict) -> list[dict]:
 
 
 def _font(ImageFont, size: int, bold: bool = False):
+    windows_name = "arialbd.ttf" if bold else "arial.ttf"
+    windows_font = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / windows_name
     candidates = (
-        [r"C:\\Windows\\Fonts\\arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
+        [str(windows_font), "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
         if bold else
-        [r"C:\\Windows\\Fonts\\arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
+        [str(windows_font), "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
     )
     for candidate in candidates:
         try:
