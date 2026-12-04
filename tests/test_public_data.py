@@ -42,7 +42,7 @@ class PublicDataIntegrationTests(unittest.TestCase):
             "timezone": "America/New_York", "country": "United States",
             "classification": "PFEI", "status": "CONFIRMED",
             "description": "", "event_url": "https://example.com/release",
-            "source": "Test BLS", "source_url": "https://example.com/calendar",
+            "source": "US Bureau of Labor Statistics", "source_url": "https://example.com/calendar",
         }]
 
     def test_refresh_persists_all_public_data_categories(self):
