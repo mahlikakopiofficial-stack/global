@@ -87,5 +87,19 @@
     }
   ],
   "market_data_refresh_hours": 12,
-  "auto_refresh_public_data": true
+  "auto_refresh_public_data": true,
+  "auto_crypto_refresh": true,
+  "crypto_refresh_minutes": 15,
+  "publisher": {
+    "enabled": false,
+    "dry_run": true,
+    "market_brief_interval_hours": 12,
+    "auto_publish_market_briefs": false,
+    "auto_publish_major_news": false,
+    "major_news_requires_review": true,
+    "platforms": [
+      "instagram",
+      "youtube"
+    ]
+  }
 }
