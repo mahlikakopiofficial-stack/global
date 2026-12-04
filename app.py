@@ -246,14 +246,14 @@ def refresh_public_data(force=False):
             else:
                 for item in records:
                     db.execute("""INSERT INTO calendar_events(uid,summary,start_utc,start_local,timezone,country,
-                      classification,status,description,source,source_url,fetched_at)
-                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(uid) DO UPDATE SET
+                      classification,status,description,event_url,source,source_url,fetched_at)
+                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(uid) DO UPDATE SET
                       summary=excluded.summary,start_utc=excluded.start_utc,start_local=excluded.start_local,
                       timezone=excluded.timezone,country=excluded.country,classification=excluded.classification,
-                      status=excluded.status,description=excluded.description,source=excluded.source,
-                      source_url=excluded.source_url,fetched_at=excluded.fetched_at""",
+                      status=excluded.status,description=excluded.description,event_url=excluded.event_url,
+                      source=excluded.source,source_url=excluded.source_url,fetched_at=excluded.fetched_at""",
                       (item["uid"],item["summary"],item["start_utc"],item["start_local"],item["timezone"],
-                       item["country"],item["classification"],item["status"],item["description"],
+                       item["country"],item["classification"],item["status"],item["description"],item["event_url"],
                        item["source"],item["source_url"],stamp))
                 cutoff=(datetime.now(timezone.utc)-timedelta(days=365)).isoformat()
                 db.execute("DELETE FROM calendar_events WHERE start_utc < ?",(cutoff,))
@@ -286,7 +286,7 @@ def page(message="", csrf_token=""):
     calendar_sync=rows("SELECT MAX(fetched_at) AS updated FROM calendar_events")[0]["updated"]
     fx_html="".join(f'<tr><td>{esc(x["base"]+"/"+x["quote"])}</td><td>{float(x["rate"]):,.5f}</td><td>{esc(x["rate_date"])}</td></tr>' for x in fx_rates)
     macro_html="".join(f'<tr><td>{esc(x["label"])}</td><td>{float(x["value"]):,.3f} {esc(x["unit"])}</td><td>{esc(x["period"])}</td><td>{esc(x["footnote"] or "—")}</td></tr>' for x in macro_rows)
-    calendar_html="".join(f'<tr><td>{esc(x["start_local"])}</td><td>{esc(x["timezone"])}</td><td>{esc(x["summary"])}</td><td>{esc(x["classification"])}</td><td>{esc(x["status"])}</td></tr>' for x in calendar_rows)
+    calendar_html="".join(f'<tr><td>{esc(x["start_local"])}</td><td>{esc(x["timezone"])}</td><td><a href="{esc(x["event_url"])}" target="_blank" rel="noopener noreferrer">{esc(x["summary"])}</a></td><td>{esc(x["classification"])}</td><td>{esc(x["status"])}</td></tr>' for x in calendar_rows)
     events_html="".join(f'<li><small>{esc(x["created"])} · {esc(x["level"])}</small> {esc(x["message"])}</li>' for x in recent_events)
     sync_html=(f'<p class="muted">Last retrieved (UTC) — FX: {esc(fx_sync or "not yet loaded")} · US macro: {esc(macro_sync or "not yet loaded")} · BLS calendar: {esc(calendar_sync or "not yet loaded")}</p>')
     counts={s:sum(1 for d in drafts if d["status"]==s) for s in ("draft","review","approved","rejected")}
