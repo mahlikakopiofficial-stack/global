@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import app
@@ -35,6 +36,20 @@ class RSSParserTests(unittest.TestCase):
         self.assertTrue(health["last_success"])
         self.assertEqual(health["item_count"],1)
         self.assertEqual(health["latest_title"],"Fresh official update")
+
+    def test_source_health_marks_old_success_as_stale(self):
+        old_check=(datetime.now(timezone.utc)-timedelta(hours=2)).isoformat()
+        db=app.db_connect()
+        db.execute("""INSERT INTO source_health(name,url,category,last_checked,last_success,
+          latest_published,latest_title,item_count,status,error)
+          VALUES(?,?,?,?,?,?,?,?,?,?)""",
+          ("Publisher","https://publisher.example/rss.xml","Markets",old_check,old_check,
+           "","Old headline",1,"OK",""))
+        db.commit()
+        db.close()
+        page=app.page("","csrf")
+        self.assertIn("<td>STALE</td>",page)
+        self.assertIn("Old headline",page)
 
     def test_failed_poll_preserves_last_success_and_records_issue(self):
         feed = {"url":"https://publisher.example/rss.xml","name":"Publisher","category":"Markets"}
