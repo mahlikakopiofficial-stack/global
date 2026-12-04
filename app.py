@@ -1,6 +1,7 @@
 """MAHLIKA local editorial desk. Python standard library only; no financial execution."""
 import html, json, os, secrets, sqlite3, threading, time, urllib.parse, urllib.request, urllib.error, xml.etree.ElementTree as ET
 import market_data
+import economic_calendar
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -10,7 +11,7 @@ CFG = os.path.join(ROOT, "config.json")
 DEFAULT = {
     "host": "127.0.0.1", "port": 8765, "refresh_minutes": 30,
     "auto_collect": True, "auto_publish": False, "max_articles_per_category": 15,
-    "request_timeout_seconds": 20, "market_data_refresh_hours": 12,
+    "request_timeout_seconds": 20, "market_data_refresh_hours": 12, "auto_refresh_public_data": True,
     "categories": {
         "Global Finance": '"finance" OR "financial markets" OR economy',
         "Crypto": "cryptocurrency OR bitcoin OR ethereum",
@@ -57,6 +58,11 @@ def db_connect():
       period TEXT NOT NULL, observation_year INTEGER NOT NULL, observation_period TEXT NOT NULL,
       footnote TEXT DEFAULT '', provider TEXT NOT NULL, source_url TEXT NOT NULL,
       data_type TEXT NOT NULL, fetched_at TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS calendar_events(
+      uid TEXT PRIMARY KEY, summary TEXT NOT NULL, start_utc TEXT NOT NULL, start_local TEXT NOT NULL,
+      timezone TEXT NOT NULL, country TEXT NOT NULL, classification TEXT NOT NULL,
+      description TEXT DEFAULT '', source TEXT NOT NULL, source_url TEXT NOT NULL,
+      fetched_at TEXT NOT NULL)""")
     db.commit()
     return db
 def event(level, message):
@@ -181,7 +187,8 @@ def refresh_public_data(force=False):
     refresh_hours=int(C.get("market_data_refresh_hours",12))
     jobs=[
       ("fx","fx_rates",market_data.fetch_fx_rates,refresh_hours),
-      ("macro","macro_indicators",market_data.fetch_bls_indicators,max(24,refresh_hours))
+      ("macro","macro_indicators",market_data.fetch_bls_indicators,max(24,refresh_hours)),
+      ("calendar","calendar_events",economic_calendar.fetch_bls_calendar,refresh_hours)
     ]
     for name,table,fetcher,hours in jobs:
         if not force and not _table_is_due(table,hours):
@@ -197,7 +204,7 @@ def refresh_public_data(force=False):
                       rate=excluded.rate,rate_date=excluded.rate_date,provider=excluded.provider,
                       source_url=excluded.source_url,data_type=excluded.data_type,fetched_at=excluded.fetched_at""",
                       (item["base"],item["quote"],item["rate"],item["rate_date"],item["provider"],item["source_url"],item["data_type"],stamp))
-            else:
+            elif name=="macro":
                 for item in records:
                     db.execute("""INSERT INTO macro_indicators(series_id,label,unit,value,period,observation_year,
                       observation_period,footnote,provider,source_url,data_type,fetched_at)
@@ -209,12 +216,25 @@ def refresh_public_data(force=False):
                       (item["series_id"],item["label"],item["unit"],item["value"],str(item["period"]),
                        item["observation_year"],item["observation_period"],item["footnote"],item["provider"],
                        item["source_url"],item["data_type"],stamp))
+            else:
+                for item in records:
+                    db.execute("""INSERT INTO calendar_events(uid,summary,start_utc,start_local,timezone,country,
+                      classification,description,source,source_url,fetched_at)
+                      VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(uid) DO UPDATE SET
+                      summary=excluded.summary,start_utc=excluded.start_utc,start_local=excluded.start_local,
+                      timezone=excluded.timezone,country=excluded.country,classification=excluded.classification,
+                      description=excluded.description,source=excluded.source,source_url=excluded.source_url,
+                      fetched_at=excluded.fetched_at""",
+                      (item["uid"],item["summary"],item["start_utc"],item["start_local"],item["timezone"],
+                       item["country"],item["classification"],item["description"],item["source"],item["source_url"],stamp))
+                db.execute("DELETE FROM calendar_events WHERE start_utc < ?",(
+                    datetime.now(timezone.utc).replace(year=datetime.now(timezone.utc).year-1).isoformat(),))
             db.commit(); db.close(); result[name]=len(records)
         except Exception as e:
             result["errors"].append(name+": "+str(e)[:200])
             event("ERROR",name+" data refresh failed: "+str(e)[:300])
-    if result["fx"] or result["macro"]:
-        event("INFO",f"Public data refresh: {result['fx']} FX rates and {result['macro']} macro observations updated.")
+    if result["fx"] or result["macro"] or result.get("calendar"):
+        event("INFO",f"Public data refresh: {result['fx']} FX rates, {result['macro']} macro observations and {result.get('calendar',0)} calendar events updated.")
     return result
 
 def rows(query,args=()):
@@ -225,9 +245,11 @@ def page(message="", csrf_token=""):
     drafts=rows("SELECT d.*,a.source,a.url FROM drafts d LEFT JOIN articles a ON a.id=d.article_id ORDER BY d.updated DESC LIMIT 100")
     fx_rates=rows("SELECT * FROM fx_rates ORDER BY quote")
     macro_rows=rows("SELECT * FROM macro_indicators ORDER BY label")
+    calendar_rows=rows("SELECT * FROM calendar_events WHERE start_utc >= ? ORDER BY start_utc LIMIT 30",(now(),))
     recent_events=rows("SELECT * FROM events ORDER BY id DESC LIMIT 5")
     fx_html="".join(f'<tr><td>{esc(x["base"]+"/"+x["quote"])}</td><td>{float(x["rate"]):,.5f}</td><td>{esc(x["rate_date"])}</td></tr>' for x in fx_rates)
     macro_html="".join(f'<tr><td>{esc(x["label"])}</td><td>{float(x["value"]):,.3f} {esc(x["unit"])}</td><td>{esc(x["period"])}</td><td>{esc(x["footnote"] or "—")}</td></tr>' for x in macro_rows)
+    calendar_html="".join(f'<tr><td>{esc(x["start_local"])}</td><td>{esc(x["timezone"])}</td><td>{esc(x["summary"])}</td><td>{esc(x["classification"])}</td></tr>' for x in calendar_rows)
     events_html="".join(f'<li><small>{esc(x["created"])} · {esc(x["level"])}</small> {esc(x["message"])}</li>' for x in recent_events)
     counts={s:sum(1 for d in drafts if d["status"]==s) for s in ("draft","review","approved","rejected")}
     article_html="".join(
@@ -266,9 +288,10 @@ small,.muted{{color:#b9b2a5}}article h3{{font-size:17px}}.notice{{color:#f3d58d}
 <form method="post" action="/market-refresh"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}"><button>Refresh public data</button></form>
 <h3>Foreign exchange reference rates</h3><p class="muted">USD base · Frankfurter multi-provider reference rates · not live broker quotes or executable prices.</p>
 <table><thead><tr><th>Pair</th><th>Reference rate</th><th>Rate date</th></tr></thead><tbody>{fx_html or '<tr><td colspan="3">No rates loaded yet. Use Refresh public data.</td></tr>'}</tbody></table>
-<h3>US macro indicators</h3><p class="muted">US Bureau of Labor Statistics historical observations · not global coverage.</p>
-<table><thead><tr><th>Indicator</th><th>Value</th><th>Observation period</th><th>Footnote</th></tr></thead><tbody>{macro_html or '<tr><td colspan="4">No macro observations loaded yet.</td></tr>'}</tbody></table>
-<p class="muted">Values retain provider observation dates. Refresh time is logged locally. Reference rates and historical macro observations must not be described as real-time market prices.</p></section>
+<h3>US economic release calendar</h3><p class="muted">Official BLS iCalendar feed · event times shown in the source timezone · PFEI identifies a designated Principal Federal Economic Indicator. This is a US-only calendar, not a global calendar.</p>
+<table><thead><tr><th>Scheduled time</th><th>Timezone</th><th>Release</th><th>Class</th></tr></thead><tbody>{calendar_html or '<tr><td colspan="4">No upcoming BLS events loaded yet. Use Refresh public data.</td></tr>'}</tbody></table>
+<p class="muted">US Bureau of Labor Statistics schedule: <a href="https://www.bls.gov/schedule/" target="_blank" rel="noopener noreferrer">official source</a>. Event times may be revised by the publisher.</p>
+<p class="muted">Values retain provider observation periods. Reference rates and historical macro observations must not be described as real-time market prices.</p></section>
 <section class="panel"><h2>Recent system activity</h2><ul>{events_html or '<li>No activity logged yet.</li>'}</ul></section>
 <section><h2>Editorial queue</h2>{draft_html or '<p class="muted">No drafts yet. Create a draft from a story below.</p>'}</section>
 <section><h2>Latest source discoveries</h2>{article_html or '<p class="muted">No stories collected yet. Select Collect latest news now.</p>'}</section>
@@ -312,7 +335,7 @@ class Handler(BaseHTTPRequestHandler):
                 n,errors=collect(); msg=f"Collection complete: {n} new stories. {len(errors)} source issue(s)."
             elif self.path=="/market-refresh":
                 result=refresh_public_data(force=True)
-                msg=f"Public data refresh: {result['fx']} FX rates, {result['macro']} macro observations; {len(result['errors'])} issue(s)."
+                msg=f"Public data refresh: {result['fx']} FX rates, {result['macro']} macro observations, {result.get('calendar',0)} calendar events; {len(result['errors'])} issue(s)."
             else:
                 if self.path=="/draft":
                     did=create_draft(int(f.get("article_id","0")),f.get("format_type","news_brief")); msg=f"Draft #{did} created. Edit it in the editorial queue."
@@ -328,13 +351,14 @@ def scheduler():
             try:
                 n,errors=collect(); print(f"[MAHLIKA] Scheduled collection: {n} new stories, {len(errors)} source issue(s).")
             except Exception as e: event("ERROR",str(e))
+        if C.get("auto_refresh_public_data",True):
             try:
                 refresh_public_data(force=False)
             except Exception as e: event("ERROR","Scheduled public-data refresh failed: "+str(e))
         time.sleep(max(5,int(C.get("refresh_minutes",30)))*60)
 if __name__=="__main__":
     db_connect().close()
-    if C.get("auto_collect",True): threading.Thread(target=scheduler,daemon=True).start()
+    if C.get("auto_collect",True) or C.get("auto_refresh_public_data",True): threading.Thread(target=scheduler,daemon=True).start()
     host,port=C.get("host","127.0.0.1"),int(C.get("port",8765))
     print(f"MAHLIKA running at http://{host}:{port} — Ctrl+C to stop")
     ThreadingHTTPServer((host,port),Handler).serve_forever()
