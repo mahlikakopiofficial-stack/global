@@ -32,7 +32,7 @@ class PublicDataIntegrationTests(unittest.TestCase):
                 "source_url": "https://example.com/assets", "data_type": "asset_reference",
                 "asset_label": "Gold (per troy ounce)", "asset_class": "Precious metal",
             }],
-            "errors": ["BTC: not supported by this fixture"],
+            "errors": [],
         }
 
     def fake_macro(self):
@@ -102,6 +102,7 @@ class PublicDataIntegrationTests(unittest.TestCase):
         replacement["uid"] = "test-event-2"
         replacement["summary"] = "Replacement release"
         with patch.object(app.market_data, "fetch_fx_rates", side_effect=self.fake_fx), \
+             patch.object(app.market_data, "fetch_asset_reference_rates", side_effect=self.fake_assets), \
              patch.object(app.market_data, "fetch_bls_indicators", side_effect=self.fake_macro), \
              patch.object(app.economic_calendar, "fetch_bls_calendar",
                           side_effect=[self.fake_calendar(), [replacement]]):
@@ -140,6 +141,7 @@ class PublicDataIntegrationTests(unittest.TestCase):
 
     def test_dashboard_labels_reference_data_and_us_calendar(self):
         with patch.object(app.market_data, "fetch_fx_rates", side_effect=self.fake_fx), \
+             patch.object(app.market_data, "fetch_asset_reference_rates", side_effect=self.fake_assets), \
              patch.object(app.market_data, "fetch_bls_indicators", side_effect=self.fake_macro), \
              patch.object(app.economic_calendar, "fetch_bls_calendar", side_effect=self.fake_calendar):
             app.refresh_public_data(force=True)
