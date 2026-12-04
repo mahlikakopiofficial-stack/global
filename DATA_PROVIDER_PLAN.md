@@ -27,7 +27,19 @@ API FAQs and limits: https://www.bls.gov/developers/api_FAQs.htm
 Version 1.0 is available without registration but has lower limits (25 daily queries, 25 series per query, up to 10 years). Version 2.0 requires registration.  
 Implementation rule: only request specific public series; store series ID, units, seasonal adjustment, period, release/observation date and source. A release calendar is not the same as the observation series.
 
-## Crypto market overview — optional candidate, not enabled
+## Selected metals and digital assets — integrated reference panel
+
+The dashboard now queries Frankfurter's documented v2 single-rate endpoint for a short, explicit list:
+- Gold (XAU) and silver (XAG), quoted as USD per troy ounce.
+- Bitcoin (BTC), Ethereum (ETH), Solana (SOL) and XRP, quoted as USD per unit when the provider has a dated reference value.
+
+This is a **dated reference panel**, not exchange spot prices, broker quotes or a tradeable price feed. The collector stores the quote date and provider separately from the FX currency table. Unsupported or unavailable asset codes are reported as partial-source issues and are not replaced with a guessed value.
+
+Frankfurter says metal prices are published by several central-bank sources. It limits crypto references to a small number of assets with CME futures or CME CF reference rates, and only a few sources carry those series, so crypto coverage is thin. Documentation: https://frankfurter.dev/ and https://frankfurter.dev/currencies/xau/.
+
+## Wider crypto coverage — not selected
+
+A wider crypto list requires a provider whose licence permits public media display and redistribution. A free API plan is not automatically a public redistribution licence. Do not add providers or publish their data until permitted use is confirmed.
 
 Provider: CoinGecko API  
 Documentation: https://docs.coingecko.com/  
