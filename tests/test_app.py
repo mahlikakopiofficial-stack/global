@@ -39,5 +39,24 @@ class AppCoreTests(unittest.TestCase):
         self.assertIn("https://example.com/story", body)
 
 
+    def test_editorial_format_variants(self):
+        article = {"title": "Macro release", "source": "Official publisher",
+                   "url": "https://example.com/macro", "category": "Global Finance"}
+        short = app.make_draft(article, "youtube_short")
+        briefing = app.make_draft(article, "youtube_briefing")
+        social = app.make_draft(article, "social_caption")
+        self.assertIn("Target duration: 30–60 seconds", short)
+        self.assertIn("0–5 sec — Opening", short)
+        self.assertIn("Target duration: 2–4 minutes", briefing)
+        self.assertIn("Key context:", social)
+        self.assertIn("Not investment advice", short)
+        self.assertNotIn("\\n", short)
+
+    def test_unknown_editorial_format_is_rejected(self):
+        article = {"title": "Macro release", "source": "Official publisher",
+                   "url": "https://example.com/macro", "category": "Global Finance"}
+        with self.assertRaises(ValueError):
+            app.make_draft(article, "unregistered_format")
+
 if __name__ == "__main__":
     unittest.main()
