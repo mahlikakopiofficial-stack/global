@@ -30,5 +30,7 @@
       "url": "https://www.bankofengland.co.uk/rss/news",
       "category": "Central Banks"
     }
-  ]
+  ],
+  "market_data_refresh_hours": 12,
+  "auto_refresh_public_data": true
 }
