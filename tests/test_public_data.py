@@ -41,8 +41,8 @@ class PublicDataIntegrationTests(unittest.TestCase):
             "start_local": "2099-01-01T08:30:00-05:00",
             "timezone": "America/New_York", "country": "United States",
             "classification": "PFEI", "status": "CONFIRMED",
-            "description": "", "source": "Test BLS",
-            "source_url": "https://example.com/calendar",
+            "description": "", "event_url": "https://example.com/release",
+            "source": "Test BLS", "source_url": "https://example.com/calendar",
         }]
 
     def test_refresh_persists_all_public_data_categories(self):
