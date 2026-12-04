@@ -281,10 +281,14 @@ def page(message="", csrf_token=""):
     macro_rows=rows("SELECT * FROM macro_indicators ORDER BY label")
     calendar_rows=rows("SELECT * FROM calendar_events WHERE start_utc >= ? ORDER BY start_utc LIMIT 30",(now(),))
     recent_events=rows("SELECT * FROM events ORDER BY id DESC LIMIT 5")
+    fx_sync=rows("SELECT MAX(fetched_at) AS updated FROM fx_rates")[0]["updated"]
+    macro_sync=rows("SELECT MAX(fetched_at) AS updated FROM macro_indicators")[0]["updated"]
+    calendar_sync=rows("SELECT MAX(fetched_at) AS updated FROM calendar_events")[0]["updated"]
     fx_html="".join(f'<tr><td>{esc(x["base"]+"/"+x["quote"])}</td><td>{float(x["rate"]):,.5f}</td><td>{esc(x["rate_date"])}</td></tr>' for x in fx_rates)
     macro_html="".join(f'<tr><td>{esc(x["label"])}</td><td>{float(x["value"]):,.3f} {esc(x["unit"])}</td><td>{esc(x["period"])}</td><td>{esc(x["footnote"] or "—")}</td></tr>' for x in macro_rows)
     calendar_html="".join(f'<tr><td>{esc(x["start_local"])}</td><td>{esc(x["timezone"])}</td><td>{esc(x["summary"])}</td><td>{esc(x["classification"])}</td><td>{esc(x["status"])}</td></tr>' for x in calendar_rows)
     events_html="".join(f'<li><small>{esc(x["created"])} · {esc(x["level"])}</small> {esc(x["message"])}</li>' for x in recent_events)
+    sync_html=(f'<p class="muted">Last retrieved (UTC) — FX: {esc(fx_sync or "not yet loaded")} · US macro: {esc(macro_sync or "not yet loaded")} · BLS calendar: {esc(calendar_sync or "not yet loaded")}</p>')
     counts={s:sum(1 for d in drafts if d["status"]==s) for s in ("draft","review","approved","rejected")}
     article_html="".join(
       f'<article><small>{esc(a["category"])} · {esc(a["source"])} · {esc(a["published"] or "Date unavailable")}</small>'
@@ -320,6 +324,7 @@ small,.muted{{color:#b9b2a5}}article h3{{font-size:17px}}.notice{{color:#f3d58d}
 <p class="muted">GDELT is discovery, not verification. Review each original source. No trading execution is provided.</p></section>
 <section class="panel"><h2>Public reference data</h2>
 <form method="post" action="/market-refresh"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}"><button>Refresh public data</button></form>
+{sync_html}
 <h3>Foreign exchange reference rates</h3><p class="muted">USD base · Frankfurter multi-provider reference rates · not live broker quotes or executable prices.</p>
 <table><thead><tr><th>Pair</th><th>Reference rate</th><th>Rate date</th></tr></thead><tbody>{fx_html or '<tr><td colspan="3">No rates loaded yet. Use Refresh public data.</td></tr>'}</tbody></table>
 <h3>US economic release calendar</h3><p class="muted">Official BLS iCalendar feed · event times shown in the source timezone · PFEI identifies a designated Principal Federal Economic Indicator. This is a US-only calendar, not a global calendar.</p>
@@ -332,12 +337,21 @@ small,.muted{{color:#b9b2a5}}article h3{{font-size:17px}}.notice{{color:#f3d58d}
 <p class="muted">MAHLIKA is an educational financial-media project. For information and education only; not investment advice.</p></main></body></html>"""
 class Handler(BaseHTTPRequestHandler):
     def send_page(self,message="",status=200):
-        token=secrets.token_urlsafe(24)
+        token=""
+        for part in self.headers.get("Cookie","").split(";"):
+            key,sep,value=part.strip().partition("=")
+            if sep and key=="mahlika_csrf": token=value
+        new_cookie=not (token and 24 <= len(token) <= 64 and all(ch.isalnum() or ch in "-_" for ch in token))
+        if new_cookie: token=secrets.token_urlsafe(24)
         body=page(message,token).encode("utf-8"); self.send_response(status)
         self.send_header("Content-Type","text/html; charset=utf-8"); self.send_header("Content-Length",str(len(body)))
         self.send_header("X-Content-Type-Options","nosniff"); self.send_header("Referrer-Policy","no-referrer")
         self.send_header("Cache-Control","no-store")
-        self.send_header("Set-Cookie","mahlika_csrf="+token+"; HttpOnly; SameSite=Strict; Path=/")
+        self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+        self.send_header("X-Frame-Options","DENY")
+        self.send_header("Cross-Origin-Resource-Policy","same-origin")
+        if new_cookie:
+            self.send_header("Set-Cookie","mahlika_csrf="+token+"; HttpOnly; SameSite=Strict; Path=/")
         self.end_headers(); self.wfile.write(body)
     def form(self):
         raw_length=self.headers.get("Content-Length","0")
