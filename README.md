@@ -56,6 +56,12 @@ python -m unittest discover -s tests -v
 - `config.json` — collection schedule and public source configuration.
 - `tests/` — automated core tests.
 - `EDITORIAL_STANDARDS.md` — editorial and financial-content rules.
+- `SOURCES.md` — official feed register and source verification rules.
+- `CONTENT_TEMPLATES.md` — reusable newsroom and YouTube content structures.
+- `SYSTEM_ARCHITECTURE.md` — system layers, constraints and release boundaries.
+- `INTEGRATION_STATUS.md` — platform-specific connection prerequisites.
+- `OPERATIONS.md` — local run, backup, restore and troubleshooting.
+- `RELEASE_CHECKLIST.md` — pre-release quality gates.
 - `PUBLISHING.md` — official social integration rollout and credential requirements.
 - `SECURITY.md` — local security and secret-handling notes.
 - `.env.example` — placeholders only; never add real credentials.
