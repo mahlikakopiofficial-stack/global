@@ -135,19 +135,19 @@ def set_draft(draft_id,status,body=None):
 def rows(query,args=()):
     db=db_connect(); out=db.execute(query,args).fetchall(); db.close(); return out
 def esc(v): return html.escape(str(v or ""),quote=True)
-def page(message=""):
+def page(message="", csrf_token=""):
     articles=rows("SELECT * FROM articles ORDER BY collected DESC LIMIT 100")
     drafts=rows("SELECT d.*,a.source,a.url FROM drafts d LEFT JOIN articles a ON a.id=d.article_id ORDER BY d.updated DESC LIMIT 100")
     counts={s:sum(1 for d in drafts if d["status"]==s) for s in ("draft","review","approved","rejected")}
     article_html="".join(
       f'<article><small>{esc(a["category"])} · {esc(a["source"])} · {esc(a["published"] or "Date unavailable")}</small>'
       f'<h3>{esc(a["title"])}</h3><a target="_blank" rel="noopener noreferrer" href="{esc(a["url"])}">Read original source</a>'
-      f'<form method="post" action="/draft"><input type="hidden" name="article_id" value="{a["id"]}"><button>Create editorial draft</button></form></article>'
+      f'<form method="post" action="/draft"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}"><input type="hidden" name="article_id" value="{a["id"]}"><button>Create editorial draft</button></form></article>'
       for a in articles)
     draft_html=""
     for d in drafts:
         draft_html += (f'<article><small>Draft #{d["id"]} · {esc(d["channel"])} · <b>{esc(d["status"].upper())}</b></small>'
-          f'<h3>{esc(d["title"])}</h3><form method="post" action="/save">'
+          f'<h3>{esc(d["title"])}</h3><form method="post" action="/save"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}">'
           f'<input type="hidden" name="draft_id" value="{d["id"]}"><textarea name="body">{esc(d["body"])}</textarea>'
           f'<div class="actions"><button name="status" value="draft">Save draft</button>'
           f'<button name="status" value="review">Send to review</button>'
@@ -166,7 +166,7 @@ textarea{{width:100%;min-height:190px;background:#101010;color:#eee;padding:12px
 small,.muted{{color:#b9b2a5}}article h3{{font-size:17px}}.notice{{color:#f3d58d}}.stats{{display:flex;gap:12px;flex-wrap:wrap}}.stat{{background:#24211b;padding:10px 14px;border-radius:8px}}
 </style></head><body><header><div class="brand">MAHLIKA</div><h1>Global Financial News Desk</h1><div class="muted">Understand the World. Follow the Markets.</div></header>
 <main>{msg}<section class="panel"><h2>Control center</h2><p class="muted">Local editorial workspace · public source discovery · local SQLite archive</p>
-<form method="post" action="/collect"><button>Collect latest news now</button></form>
+<form method="post" action="/collect"><input type="hidden" name="csrf_token" value="{esc(csrf_token)}"><button>Collect latest news now</button></form>
 <div class="stats"><span class="stat">Stories: {len(articles)}</span><span class="stat">Drafts: {counts["draft"]}</span><span class="stat">In review: {counts["review"]}</span><span class="stat">Approved: {counts["approved"]}</span></div>
 <p class="muted">Auto-collection: {"On" if C.get("auto_collect") else "Off"} · Interval: {int(C.get("refresh_minutes",30))} minutes · Social publishing: OFF until official account setup and tests.</p>
 <p class="muted">GDELT is discovery, not verification. Review each original source. No live market prices or trading execution are provided.</p></section>
@@ -175,23 +175,42 @@ small,.muted{{color:#b9b2a5}}article h3{{font-size:17px}}.notice{{color:#f3d58d}
 <p class="muted">MAHLIKA is an educational financial-media project. For information and education only; not investment advice.</p></main></body></html>"""
 class Handler(BaseHTTPRequestHandler):
     def send_page(self,message="",status=200):
-        body=page(message).encode("utf-8"); self.send_response(status)
+        token=secrets.token_urlsafe(24)
+        body=page(message,token).encode("utf-8"); self.send_response(status)
         self.send_header("Content-Type","text/html; charset=utf-8"); self.send_header("Content-Length",str(len(body)))
-        self.send_header("X-Content-Type-Options","nosniff"); self.send_header("Referrer-Policy","no-referrer"); self.end_headers(); self.wfile.write(body)
+        self.send_header("X-Content-Type-Options","nosniff"); self.send_header("Referrer-Policy","no-referrer")
+        self.send_header("Cache-Control","no-store")
+        self.send_header("Set-Cookie","mahlika_csrf="+token+"; HttpOnly; SameSite=Strict; Path=/")
+        self.end_headers(); self.wfile.write(body)
     def form(self):
-        length=min(int(self.headers.get("Content-Length","0")),20000)
-        data=urllib.parse.parse_qs(self.rfile.read(length).decode("utf-8","replace"))
+        raw_length=self.headers.get("Content-Length","0")
+        if not raw_length.isdigit() or int(raw_length)>20000:
+            raise ValueError("Invalid or oversized form submission.")
+        data=urllib.parse.parse_qs(self.rfile.read(int(raw_length)).decode("utf-8","replace"))
         return {k:v[0] for k,v in data.items()}
+    def csrf_valid(self,form):
+        cookie=""
+        for part in self.headers.get("Cookie","").split(";"):
+            key,sep,value=part.strip().partition("=")
+            if sep and key=="mahlika_csrf": cookie=value
+        submitted=form.get("csrf_token","")
+        host=self.headers.get("Host","").split(":")[0].strip("[]").lower()
+        if host not in ("127.0.0.1","localhost","::1"): return False
+        origin=self.headers.get("Origin")
+        if origin and not origin.startswith("http://"+self.headers.get("Host","")): return False
+        return bool(cookie and submitted and secrets.compare_digest(cookie,submitted))
     def do_GET(self):
         if self.path!="/": self.send_error(404); return
         self.send_page()
     def do_POST(self):
         if self.path not in ("/collect","/draft","/save"): self.send_error(404); return
         try:
+            f=self.form()
+            if not self.csrf_valid(f):
+                self.send_page("Request rejected by local security check. Reload the dashboard and try again.",403); return
             if self.path=="/collect":
                 n,errors=collect(); msg=f"Collection complete: {n} new stories. {len(errors)} source issue(s)."
             else:
-                f=self.form()
                 if self.path=="/draft":
                     did=create_draft(int(f.get("article_id","0"))); msg=f"Draft #{did} created. Edit it in the editorial queue."
                 else:
