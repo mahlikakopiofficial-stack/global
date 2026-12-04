@@ -11,3 +11,11 @@ mahlika.db
 logs/
 .DS_Store
 Thumbs.db
+# Local OAuth credentials and generated media are private/runtime artifacts
+client_secrets.json
+token.json
+*_token.json
+media_output/
+rendered_media/
+*.mp4
+*.mov
