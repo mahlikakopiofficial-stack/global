@@ -23,7 +23,13 @@ DEFAULT = {
     "rss_feeds": [
         {"name": "Federal Reserve", "url": "https://www.federalreserve.gov/feeds/press_all.xml", "category": "Central Banks"},
         {"name": "European Central Bank", "url": "https://www.ecb.europa.eu/rss/press.html", "category": "Central Banks"},
-        {"name": "Bank of England", "url": "https://www.bankofengland.co.uk/rss/news", "category": "Central Banks"}
+        {"name": "Bank of England", "url": "https://www.bankofengland.co.uk/rss/news", "category": "Central Banks"},
+        {"name": "BLS Latest Releases", "url": "https://www.bls.gov/feed/bls_latest.rss", "category": "Economic Data"},
+        {"name": "BLS Consumer Price Index", "url": "https://blsmon1.bls.gov/feed/cpi_latest.rss", "category": "Economic Data"},
+        {"name": "BLS Employment Situation", "url": "https://blsmon1.bls.gov/feed/empsit.rss", "category": "Economic Data"},
+        {"name": "EIA Today in Energy", "url": "https://www.eia.gov/rss/todayinenergy.xml", "category": "Energy and Commodities"},
+        {"name": "EIA Press Releases", "url": "https://www.eia.gov/rss/press_rss.xml", "category": "Energy and Commodities"},
+        {"name": "Bank for International Settlements", "url": "https://www.bis.org/doclist/all_pressrels.rss", "category": "Central Banks"}
     ]
 }
 def load_config():
