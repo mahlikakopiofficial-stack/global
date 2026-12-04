@@ -6,12 +6,15 @@ import json
 import math
 import urllib.request
 import urllib.error
+from urllib.parse import quote
 from datetime import datetime, timezone
 from typing import Any
 
 FRANKFURTER_URL = "https://api.frankfurter.dev/v2/rates"
 FRANKFURTER_RATE_URL = "https://api.frankfurter.dev/v2/rate"
 BLS_URL = "https://api.bls.gov/publicAPI/v1/timeseries/data/"
+BINANCE_TICKER_URL = "https://data-api.binance.vision/api/v3/ticker/24hr"
+CRYPTO_SPOT_SYMBOLS = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT")
 FX_BASE = "USD"
 FX_QUOTES = ("EUR", "GBP", "JPY", "KWD", "PHP", "CHF", "CAD", "AUD", "NZD", "SGD", "HKD", "INR")
 REFERENCE_ASSETS = {
@@ -109,6 +112,61 @@ def fetch_asset_reference_rates(timeout: int = 15) -> dict:
         raise ValueError("Frankfurter returned no valid selected asset reference rates.")
     return {"records": records, "errors": errors}
 
+
+
+def parse_binance_24h_tickers(payload: Any) -> list[dict]:
+    """Validate public Binance Spot 24-hour ticker records for configured symbols."""
+    if not isinstance(payload, list):
+        raise ValueError("Binance ticker response was not a list.")
+    out = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        symbol = str(item.get("symbol", "")).upper()
+        if symbol not in CRYPTO_SPOT_SYMBOLS:
+            continue
+        try:
+            price = float(item.get("lastPrice"))
+            change = float(item.get("priceChangePercent"))
+            high = float(item.get("highPrice"))
+            low = float(item.get("lowPrice"))
+            volume = float(item.get("volume"))
+            quote_volume = float(item.get("quoteVolume"))
+            close_ms = int(item.get("closeTime"))
+            observed = datetime.fromtimestamp(close_ms / 1000, timezone.utc).isoformat()
+        except (TypeError, ValueError, OverflowError, OSError):
+            continue
+        numeric = (price, change, high, low, volume, quote_volume)
+        if not all(math.isfinite(value) for value in numeric):
+            continue
+        if price <= 0 or high <= 0 or low <= 0 or volume < 0 or quote_volume < 0:
+            continue
+        out.append({
+            "symbol": symbol,
+            "base": symbol[:-4],
+            "quote": "USDT",
+            "last_price": price,
+            "price_change_percent_24h": change,
+            "high_price_24h": high,
+            "low_price_24h": low,
+            "base_volume_24h": volume,
+            "quote_volume_24h": quote_volume,
+            "observed_at": observed,
+            "provider": "Binance Spot public market data",
+            "source_url": BINANCE_TICKER_URL,
+            "data_type": "exchange_spot_24h",
+        })
+    return out
+
+
+def fetch_crypto_spot_tickers(timeout: int = 15) -> list[dict]:
+    """Fetch public 24-hour spot tickers. No trading endpoints or credentials are used."""
+    symbols = quote(json.dumps(list(CRYPTO_SPOT_SYMBOLS), separators=(",", ":")))
+    payload = _request(BINANCE_TICKER_URL + "?symbols=" + symbols, timeout=timeout)
+    records = parse_binance_24h_tickers(payload)
+    if not records:
+        raise ValueError("Binance returned no valid configured Spot ticker records.")
+    return records
 
 def parse_bls(payload: Any) -> list[dict]:
     """Parse only the newest observation returned for each configured BLS series."""
